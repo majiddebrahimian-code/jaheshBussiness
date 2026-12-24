@@ -1,0 +1,47 @@
+{% extends "dashboard/base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block extra_head %}{{ form.media }}{% endblock %}
+{% block page_title %}{{ title }}{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item"><a href="{% url 'dashboard:post_list' %}">&#1662;&#1587;&#1578;&#8204;&#1607;&#1575;</a></li><li class="breadcrumb-item active">{{ title }}</li>{% endblock %}
+{% block content %}
+<form method="post" enctype="multipart/form-data">{% csrf_token %}{{ form.non_field_errors }}
+  <div class="card card-outline card-primary"><div class="card-header"><h3 class="card-title">{{ title }}</h3></div><div class="card-body">
+    <div class="form-group"><label for="{{ form.title.id_for_label }}">{{ form.title.label }}</label>{{ form.title }}{{ form.title.errors }}</div>
+    <div class="form-group"><label for="{{ form.body.id_for_label }}">{{ form.body.label }}</label>{{ form.body }}{{ form.body.errors }}</div>
+    <div class="row"><div class="col-md-4 form-group"><label for="{{ form.category.id_for_label }}">{{ form.category.label }}</label>{{ form.category }}{{ form.category.errors }}</div><div class="col-md-4 form-group"><label for="{{ form.status.id_for_label }}">{{ form.status.label }}</label>{{ form.status }}{{ form.status.errors }}</div><div class="col-md-4 form-group"><label for="{{ form.publish.id_for_label }}">{{ form.publish.label }}</label>{{ form.publish }}{{ form.publish.errors }}</div></div>
+    <div class="form-group"><label for="{{ form.image.id_for_label }}">{{ form.image.label }}</label>{% if form.instance.image %}<div class="mb-2"><img src="{{ form.instance.image.url }}" alt="" style="width:150px;height:96px;object-fit:cover;border-radius:9px"></div>{% endif %}{{ form.image }}{{ form.image.errors }}</div>
+  </div></div>
+  <div class="card card-outline card-warning"><div class="card-header"><h3 class="card-title"><i class="fa fa-line-chart ml-1"></i> SEO</h3><div class="card-tools"><button type="button" id="fillSeoButton" class="btn btn-primary btn-sm font-weight-bold px-3" style="box-shadow:0 3px 8px rgba(0,123,255,.28)">&#1578;&#1705;&#1605;&#1740;&#1604; &#1582;&#1608;&#1583;&#1705;&#1575;&#1585;</button></div></div><div class="card-body">
+    <div class="row"><div class="col-md-6 form-group"><label for="{{ form.seo_title.id_for_label }}">{{ form.seo_title.label }}</label>{{ form.seo_title }}<small class="form-text text-muted">60</small>{{ form.seo_title.errors }}</div><div class="col-md-6 form-group"><label for="{{ form.focus_keyword.id_for_label }}">{{ form.focus_keyword.label }}</label>{{ form.focus_keyword }}{{ form.focus_keyword.errors }}</div></div>
+    <div class="form-group"><label for="{{ form.seo_description.id_for_label }}">{{ form.seo_description.label }}</label>{{ form.seo_description }}<small class="form-text text-muted">160</small>{{ form.seo_description.errors }}</div>
+    <div class="row"><div class="col-md-6 form-group"><label for="{{ form.canonical_url.id_for_label }}">{{ form.canonical_url.label }}</label>{{ form.canonical_url }}<small class="form-text text-muted">&#1583;&#1585; &#1589;&#1608;&#1585;&#1578; &#1582;&#1575;&#1604;&#1740; &#1576;&#1608;&#1583;&#1606;&#1548; &#1570;&#1583;&#1585;&#1587; &#1607;&#1605;&#1740;&#1606; &#1605;&#1602;&#1575;&#1604;&#1607; &#1582;&#1608;&#1583;&#1705;&#1575;&#1585; &#1575;&#1587;&#1578;&#1601;&#1575;&#1583;&#1607; &#1605;&#1740;&#8204;&#1588;&#1608;&#1583;.</small>{{ form.canonical_url.errors }}</div><div class="col-md-6 form-group"><label for="{{ form.og_image.id_for_label }}">{{ form.og_image.label }}</label>{% if form.instance.og_image %}<div class="mb-2"><img src="{{ form.instance.og_image.url }}" alt="" style="width:150px;height:96px;object-fit:cover;border-radius:9px"></div>{% endif %}{{ form.og_image }}<small class="form-text text-muted">&#1575;&#1711;&#1585; &#1582;&#1575;&#1604;&#1740; &#1576;&#1605;&#1575;&#1606;&#1583;&#1548; &#1578;&#1589;&#1608;&#1740;&#1585; &#1588;&#1575;&#1582;&#1589; &#1662;&#1587;&#1578; &#1575;&#1587;&#1578;&#1601;&#1575;&#1583;&#1607; &#1605;&#1740;&#8204;&#1588;&#1608;&#1583;.</small>{{ form.og_image.errors }}</div></div>
+    <div class="custom-control custom-switch">{{ form.robots_index }}<label class="custom-control-label" for="{{ form.robots_index.id_for_label }}">{{ form.robots_index.label }}</label></div>
+  </div></div>
+  <div class="mb-4"><button type="submit" class="btn btn-success"><i class="fa fa-save"></i> &#1584;&#1582;&#1740;&#1585;&#1607;</button><a href="{% url 'dashboard:post_list' %}" class="btn btn-secondary">&#1576;&#1575;&#1586;&#1711;&#1588;&#1578;</a></div>
+</form>
+{% endblock %}
+{% block extra_js %}
+<script>
+(function () {
+  const title = document.getElementById('{{ form.title.id_for_label }}');
+  const body = document.getElementById('{{ form.body.id_for_label }}');
+  const seoTitle = document.getElementById('{{ form.seo_title.id_for_label }}');
+  const description = document.getElementById('{{ form.seo_description.id_for_label }}');
+  const keyword = document.getElementById('{{ form.focus_keyword.id_for_label }}');
+  const button = document.getElementById('fillSeoButton');
+  const toText = value => { const el = document.createElement('div'); el.innerHTML = value || ''; return (el.textContent || el.innerText || '').replace(/\s+/g, ' ').trim(); };
+  const fillSeo = force => {
+    const postTitle = (title.value || '').trim();
+    const postBody = toText(body.value);
+    if (postTitle && (force || !seoTitle.value.trim())) seoTitle.value = postTitle.slice(0, 60);
+    if (postTitle && (force || !keyword.value.trim())) keyword.value = postTitle.slice(0, 120);
+    if (postBody && (force || !description.value.trim())) description.value = postBody.slice(0, 160);
+  };
+  button.addEventListener('click', () => fillSeo(true));
+  title.addEventListener('input', () => fillSeo(false));
+  body.addEventListener('input', () => fillSeo(false));
+  body.addEventListener('change', () => fillSeo(false));
+  document.querySelector('form').addEventListener('submit', () => fillSeo(false));
+})();
+</script>
+{% endblock %}

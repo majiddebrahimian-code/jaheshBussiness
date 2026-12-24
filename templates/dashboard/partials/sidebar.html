@@ -1,0 +1,199 @@
+
+
+<aside class="main-sidebar sidebar-dark-primary elevation-4">
+  <a href="{% url 'dashboard:index' %}" class="brand-link">
+    <span class="brand-text font-weight-light">پنل مدیریت</span>
+  </a>
+  <div class="sidebar" style="direction: ltr">
+    <div style="direction: rtl">
+    <div class="user-panel mt-3 pb-3 mb-3 d-flex align-items-center">
+        <div class="info flex-grow-1">
+          <a href="#" class="d-block">{{ request.user.get_full_name|default:request.user.username }}</a>
+        </div>
+    <div>
+    <a href="{% url 'dashboard:logout' %}" class="text-white" title="خروج">
+      <i class="fa fa-sign-out"></i>
+    </a>
+  </div>
+</div>
+      <nav class="mt-2">
+        <ul class="nav nav-pills nav-sidebar flex-column" data-widget="treeview" role="menu" data-accordion="false">
+
+          {# داشبورد #}
+          <li class="nav-item">
+            <a href="{% url 'dashboard:index' %}" class="nav-link {% block menu_dashboard %}{% endblock %}">
+              <i class="nav-icon fa fa-dashboard"></i>
+              <p>داشبورد</p>
+            </a>
+          </li>
+
+          {# بلاگ #}
+          {% if request.user.is_staff or request.user.is_superuser %}
+          <li class="nav-item has-treeview">
+            <a href="#" class="nav-link">
+              <i class="nav-icon fa fa-pencil"></i>
+              <p>وبلاگ <i class="fa fa-angle-left right"></i></p>
+            </a>
+            <ul class="nav nav-treeview">
+              <li class="nav-item">
+                <a href="{% url 'dashboard:post_list' %}" class="nav-link">
+                  <i class="fa fa-circle-o nav-icon"></i>
+                  <p>همه پست‌ها</p>
+                </a>
+              </li>
+              {% if request.user.is_superuser or 'blog_access' in user_groups %}
+              <li class="nav-item">
+                <a href="{% url 'dashboard:post_create' %}" class="nav-link">
+                  <i class="fa fa-plus nav-icon"></i>
+                  <p>پست جدید</p>
+                </a>
+              </li>
+              <li class="nav-item">
+                <a href="{% url 'dashboard:category_list' %}" class="nav-link">
+                  <i class="fa fa-circle-o nav-icon"></i>
+                  <p>دسته‌بندی‌ها</p>
+                </a>
+              </li>
+              <li class="nav-item">
+                <a href="{% url 'dashboard:post_trash' %}" class="nav-link">
+                  <i class="fa fa-trash nav-icon"></i>
+                  <p>سطل زباله</p>
+                </a>
+              </li>
+              {% endif %}
+            </ul>
+          </li>
+          {% endif %}
+
+          {# مدیریت سایت #}
+{% if request.user.is_superuser or 'website_access' in user_groups %}
+
+<li class="nav-item has-treeview">
+  <a href="#" class="nav-link">
+    <i class="nav-icon fa fa-cog"></i>
+    <p>مدیریت سایت <i class="fa fa-angle-left right"></i></p>
+  </a>
+  <ul class="nav nav-treeview">
+    <li class="nav-item">
+      <a href="{% url 'dashboard:site_setting' %}" class="nav-link">
+        <i class="fa fa-circle-o nav-icon"></i>
+        <p>تنظیمات سایت</p>
+      </a>
+    </li>
+    <li class="nav-item">
+      <a href="{% url 'dashboard:counter' %}" class="nav-link">
+        <i class="fa fa-circle-o nav-icon"></i>
+        <p>آمار سایت</p>
+      </a>
+    </li>
+    <li class="nav-item">
+      <a href="{% url 'dashboard:team_list' %}" class="nav-link">
+        <i class="fa fa-circle-o nav-icon"></i>
+        <p>اعضای تیم</p>
+      </a>
+    </li>
+    <li class="nav-item">
+      <a href="{% url 'dashboard:service_list' %}" class="nav-link">
+        <i class="fa fa-circle-o nav-icon"></i>
+        <p>سرویس‌ها</p>
+      </a>
+    </li>
+    <li class="nav-item">
+      <a href="{% url 'dashboard:aboutus_list' %}" class="nav-link">
+        <i class="fa fa-circle-o nav-icon"></i>
+        <p>درباره ما</p>
+      </a>
+    </li>
+    <li class="nav-item">
+      <a href="{% url 'dashboard:milestone_list' %}" class="nav-link">
+        <i class="fa fa-circle-o nav-icon"></i>
+        <p>نقاط عطف</p>
+      </a>
+    </li>
+    <li class="nav-item">
+      <a href="{% url 'dashboard:whyjoinus_list' %}" class="nav-link">
+        <i class="fa fa-circle-o nav-icon"></i>
+        <p>دلایل پیوستن</p>
+      </a>
+    </li>
+    <li class="nav-item">
+      <a href="{% url 'dashboard:customer_list' %}" class="nav-link">
+        <i class="fa fa-circle-o nav-icon"></i>
+        <p>نظرات مشتریان</p>
+      </a>
+    </li>
+  </ul>
+</li>
+{% endif %}
+
+          {# پیام‌ها #}
+          {% if request.user.is_superuser or 'messages_access' in user_groups %}
+         
+            <li class="nav-item has-treeview">
+
+                <a href="#" class="nav-link">
+                    <i class="nav-icon fa fa-comments"></i>
+                    <p> مدیریت پیام ها <i class="fa fa-angle-left right"></i></p>
+                </a>
+
+            <ul class="nav nav-treeview">
+                <li class="nav-item">
+                    <a href="{% url 'dashboard:contact_list' %}" class="nav-link">
+                        <i class="fa fa-circle-o nav-icon"></i>
+                        <p>تماس با ما</p>
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a href="{% url 'dashboard:newsletter_list' %}" class="nav-link">
+                      <i class="fa fa-circle-o nav-icon"></i>
+                      <p>خبرنامه</p>
+                    </a>
+                </li>
+          <li class="nav-item">
+            <a href="{% url 'dashboard:career_list' %}" class="nav-link">
+              <i class="fa fa-circle-o nav-icon"></i>
+              <p>درخواست همکاری</p>
+            </a>
+          </li>
+          <li class="nav-item">
+              <a href="{% url 'dashboard:comment_list' %}" class="nav-link">
+                <i class="fa fa-circle-o nav-icon"></i>
+                <p>دیدگاه‌ها</p>
+              </a>
+          </li>
+        </ul>
+          </li>
+
+          {% endif %}
+
+          {# کاربران #}
+          {% if request.user.is_superuser or 'users_access' in user_groups %}
+       
+          <li class="nav-item has-treeview">
+            <a href="#" class="nav-link">
+              <i class="nav-icon fa fa-users"></i>
+              <p>کاربران <i class="fa fa-angle-left right"></i></p>
+            </a>
+            <ul class="nav nav-treeview">
+              <li class="nav-item">
+                <a href="{% url 'dashboard:user_list' %}" class="nav-link">
+                  <i class="fa fa-circle-o nav-icon"></i>
+                  <p>لیست کاربران</p>
+                </a>
+              </li>
+              <li class="nav-item">
+                <a href="{% url 'dashboard:group_list' %}" class="nav-link">
+                  <i class="fa fa-circle-o nav-icon"></i>
+                  <p>نقش‌ها</p>
+                </a>
+              </li>
+            </ul>
+          </li>
+          {% endif %}
+
+        </ul>
+      </nav>
+    </div>
+  </div>
+</aside>
+

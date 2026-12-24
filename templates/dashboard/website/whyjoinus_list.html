@@ -1,0 +1,50 @@
+{% extends 'dashboard/base.html' %}
+{% block title %}دلایل پیوستن{% endblock %}
+{% block page_title %}دلایل پیوستن{% endblock %}
+{% block breadcrumb %}
+  <li class="breadcrumb-item">مدیریت سایت</li>
+  <li class="breadcrumb-item active">دلایل پیوستن</li>
+{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title"><i class="fa fa-heart ml-1"></i> دلایل پیوستن به تیم</h3>
+    <div class="card-tools">
+      <a href="{% url 'dashboard:whyjoinus_create' %}" class="btn btn-success btn-sm">
+        <i class="fa fa-plus"></i> دلیل جدید
+      </a>
+    </div>
+  </div>
+  <div class="card-body p-0">
+    <table class="table table-striped">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>عنوان</th>
+          <th>ترتیب</th>
+          <th>عملیات</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in items %}
+        <tr>
+          <td>{{ forloop.counter }}</td>
+          <td>{{ item.title }}</td>
+          <td>{{ item.order }}</td>
+          <td>
+            <a href="{% url 'dashboard:whyjoinus_edit' item.pk %}" class="btn btn-info btn-xs">
+              <i class="fa fa-edit"></i> ویرایش
+            </a>
+            <a href="{% url 'dashboard:whyjoinus_delete' item.pk %}" class="btn btn-danger btn-xs">
+              <i class="fa fa-trash"></i> حذف
+            </a>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="text-center">موردی وجود ندارد</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

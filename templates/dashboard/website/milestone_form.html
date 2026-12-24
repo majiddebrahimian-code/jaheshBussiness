@@ -1,0 +1,39 @@
+{% extends 'dashboard/base.html' %}
+{% block title %}{{ title }}{% endblock %}
+{% block page_title %}{{ title }}{% endblock %}
+{% block breadcrumb %}
+  <li class="breadcrumb-item"><a href="{% url 'dashboard:milestone_list' %}">نقاط عطف</a></li>
+  <li class="breadcrumb-item active">{{ title }}</li>
+{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title">{{ title }}</h3>
+  </div>
+  <div class="card-body">
+    <form method="post">
+      {% csrf_token %}
+      <div class="row">
+        <div class="col-md-3">
+          <div class="form-group">
+            <label>سال</label>
+            {{ form.year }}
+          </div>
+        </div>
+        <div class="col-md-9">
+          <div class="form-group">
+            <label>عنوان</label>
+            {{ form.title }}
+          </div>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>توضیحات</label>
+        {{ form.body }}
+      </div>
+      <button type="submit" class="btn btn-success"><i class="fa fa-save"></i> ذخیره</button>
+      <a href="{% url 'dashboard:milestone_list' %}" class="btn btn-secondary"><i class="fa fa-times"></i> انصراف</a>
+    </form>
+  </div>
+</div>
+{% endblock %}

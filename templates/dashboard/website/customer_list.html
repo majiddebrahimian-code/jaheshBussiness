@@ -1,0 +1,65 @@
+{% extends 'dashboard/base.html' %}
+
+{% block title %}نظرات مشتریان{% endblock %}
+{% block page_title %}نظرات مشتریان{% endblock %}
+
+{% block breadcrumb %}
+  <li class="breadcrumb-item">مدیریت سایت</li>
+  <li class="breadcrumb-item active">نظرات مشتریان</li>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title"><i class="fa fa-star ml-1"></i> نظرات مشتریان</h3>
+    <div class="card-tools">
+      <a href="{% url 'dashboard:customer_create' %}" class="btn btn-success btn-sm">
+        <i class="fa fa-plus"></i> نظر جدید
+      </a>
+    </div>
+  </div>
+  <div class="card-body p-0">
+    <table class="table table-striped">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>تصویر</th>
+          <th>نام</th>
+          <th>سمت</th>
+          <th>نظر</th>
+          <th>عملیات</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for customer in customers %}
+        <tr>
+          <td>{{ forloop.counter }}</td>
+          <td>
+            {% if customer.img %}
+              <img src="{{ customer.img.url }}" style="width: 40px; height: 40px; border-radius: 50%; object-fit: cover;">
+            {% else %}
+              <i class="fa fa-user-circle fa-2x text-muted"></i>
+            {% endif %}
+          </td>
+          <td>{{ customer.name }}</td>
+          <td>{{ customer.role }}</td>
+          <td>{{ customer.body|truncatechars:50 }}</td>
+          <td>
+            <a href="{% url 'dashboard:customer_edit' customer.pk %}" class="btn btn-info btn-xs">
+              <i class="fa fa-edit"></i> ویرایش
+            </a>
+            <a href="{% url 'dashboard:customer_delete' customer.pk %}" class="btn btn-danger btn-xs">
+              <i class="fa fa-trash"></i> حذف
+            </a>
+          </td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="6" class="text-center">نظری وجود ندارد</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

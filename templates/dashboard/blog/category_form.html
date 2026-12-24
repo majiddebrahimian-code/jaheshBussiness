@@ -1,0 +1,39 @@
+
+{% extends 'dashboard/base.html' %}
+
+{% block title %}{{ title }}{% endblock %}
+{% block page_title %}{{ title }}{% endblock %}
+
+{% block breadcrumb %}
+  <li class="breadcrumb-item">بلاگ</li>
+  <li class="breadcrumb-item"><a href="{% url 'dashboard:category_list' %}">دسته‌بندی‌ها</a></li>
+  <li class="breadcrumb-item active">{{ title }}</li>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title"><i class="fa fa-folder ml-1"></i> {{ title }}</h3>
+  </div>
+  <div class="card-body">
+    <form method="post">
+      {% csrf_token %}
+      <div class="form-group">
+        <label>نام دسته‌بندی</label>
+        {{ form.name }}
+        {% if form.name.errors %}
+          <span class="text-danger">{{ form.name.errors }}</span>
+        {% endif %}
+      </div>
+      <div class="mt-3">
+        <button type="submit" class="btn btn-success">
+          <i class="fa fa-save"></i> ذخیره
+        </button>
+        <a href="{% url 'dashboard:category_list' %}" class="btn btn-secondary">
+          <i class="fa fa-times"></i> انصراف
+        </a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

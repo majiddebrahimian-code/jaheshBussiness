@@ -1,0 +1,48 @@
+{% extends 'dashboard/base.html' %}
+{% block title %}آمار سایت{% endblock %}
+{% block page_title %}آمار سایت{% endblock %}
+{% block breadcrumb %}
+  <li class="breadcrumb-item">مدیریت سایت</li>
+  <li class="breadcrumb-item active">آمار سایت</li>
+{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title"><i class="fa fa-bar-chart ml-1"></i> آمار سایت</h3>
+  </div>
+  <div class="card-body">
+    <form method="post">
+      {% csrf_token %}
+      <div class="row">
+        <div class="col-md-3">
+          <div class="form-group">
+            <label>تعداد قهوه</label>
+            {{ form.coffee }}
+          </div>
+        </div>
+        <div class="col-md-3">
+          <div class="form-group">
+            <label>تعداد مشتریان</label>
+            {{ form.customer }}
+          </div>
+        </div>
+        <div class="col-md-3">
+          <div class="form-group">
+            <label>مشتریان فعال</label>
+            {{ form.active }}
+          </div>
+        </div>
+        <div class="col-md-3">
+          <div class="form-group">
+            <label>پروژه‌های انجام شده</label>
+            {{ form.project }}
+          </div>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-success">
+        <i class="fa fa-save"></i> ذخیره
+      </button>
+    </form>
+  </div>
+</div>
+{% endblock %}

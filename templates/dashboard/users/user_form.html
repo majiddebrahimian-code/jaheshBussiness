@@ -1,0 +1,130 @@
+{% extends 'dashboard/base.html' %}
+
+{% block title %}{{ title }}{% endblock %}
+{% block page_title %}{{ title }}{% endblock %}
+
+{% block breadcrumb %}
+  <li class="breadcrumb-item"><a href="{% url 'dashboard:user_list' %}">کاربران</a></li>
+  <li class="breadcrumb-item active">{{ title }}</li>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title"><i class="fa fa-user ml-1"></i> {{ title }}</h3>
+  </div>
+  <div class="card-body">
+    <form method="post">
+      {% csrf_token %}
+
+      <div class="row">
+        <div class="col-md-6">
+          <div class="form-group">
+            <label>نام کاربری</label>
+            {{ form.username }}
+            {% if form.username.errors %}
+              <span class="text-danger">{{ form.username.errors }}</span>
+            {% endif %}
+          </div>
+        </div>
+        <div class="col-md-6">
+          <div class="form-group">
+            <label>ایمیل</label>
+            {{ form.email }}
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="col-md-6">
+          <div class="form-group">
+            <label>نام</label>
+            {{ form.first_name }}
+          </div>
+        </div>
+        <div class="col-md-6">
+          <div class="form-group">
+            <label>نام خانوادگی</label>
+            {{ form.last_name }}
+          </div>
+        </div>
+      </div>
+
+      {% if form.password1 %}
+      <div class="row">
+        <div class="col-md-6">
+          <div class="form-group">
+            <label>رمز عبور</label>
+            {{ form.password1 }}
+            {% if form.password1.errors %}
+              <span class="text-danger">{{ form.password1.errors }}</span>
+            {% endif %}
+          </div>
+        </div>
+        <div class="col-md-6">
+          <div class="form-group">
+            <label>تکرار رمز عبور</label>
+            {{ form.password2 }}
+            {% if form.password2.errors %}
+              <span class="text-danger">{{ form.password2.errors }}</span>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+      {% endif %}
+
+      <div class="row">
+        <div class="col-md-6">
+          <div class="form-group">
+            <label>وضعیت</label>
+            <div class="d-flex align-items-center">
+              {{ form.is_active }}
+              <span class="mr-2">کاربر فعال باشد</span>
+            </div>
+          </div>
+        </div>
+        <div class="col-md-6">
+          <div class="form-group">
+            <label>دسترسی ادمین</label>
+            <div class="d-flex align-items-center">
+              {{ form.is_staff }}
+              <span class="mr-2">دسترسی به پنل مدیریت</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>دسترسی به بخش‌ها</label>
+        <div class="card p-3 bg-light">
+          <div class="row">
+            {% for field in form %}
+              {% if 'access_' in field.html_name %}
+                <div class="col-md-6 mb-2">
+                  <div class="form-check">
+                    {{ field }}
+                    <label class="form-check-label mr-2">
+                      <i class="fa fa-shield text-primary"></i>
+                      {{ field.label }}
+                    </label>
+                  </div>
+                </div>
+              {% endif %}
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+
+      <div class="mt-3">
+        <button type="submit" class="btn btn-success">
+          <i class="fa fa-save"></i> ذخیره
+        </button>
+        <a href="{% url 'dashboard:user_list' %}" class="btn btn-secondary">
+          <i class="fa fa-times"></i> انصراف
+        </a>
+      </div>
+
+    </form>
+  </div>
+</div>
+{% endblock %}

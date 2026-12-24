@@ -1,0 +1,31 @@
+{% extends 'dashboard/base.html' %}
+
+{% block title %}حذف دسته‌بندی{% endblock %}
+{% block page_title %}حذف دسته‌بندی{% endblock %}
+
+{% block breadcrumb %}
+  <li class="breadcrumb-item">بلاگ</li>
+  <li class="breadcrumb-item"><a href="{% url 'dashboard:category_list' %}">دسته‌بندی‌ها</a></li>
+  <li class="breadcrumb-item active">حذف</li>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="card-header bg-danger">
+    <h3 class="card-title text-white"><i class="fa fa-trash ml-1"></i> حذف دسته‌بندی</h3>
+  </div>
+  <div class="card-body">
+    <p>آیا مطمئنی که می‌خوای دسته‌بندی <strong>{{ category.name }}</strong> رو حذف کنی؟</p>
+    <p class="text-warning"><i class="fa fa-warning"></i> تمام پست‌های این دسته‌بندی بدون دسته‌بندی می‌مونن!</p>
+    <form method="post">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-danger">
+        <i class="fa fa-trash"></i> بله، حذف کن
+      </button>
+      <a href="{% url 'dashboard:category_list' %}" class="btn btn-secondary">
+        <i class="fa fa-times"></i> انصراف
+      </a>
+    </form>
+  </div>
+</div>
+{% endblock %}

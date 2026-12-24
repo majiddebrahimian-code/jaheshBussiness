@@ -1,0 +1,50 @@
+{% extends 'dashboard/base.html' %}
+{% block title %}نقاط عطف{% endblock %}
+{% block page_title %}نقاط عطف{% endblock %}
+{% block breadcrumb %}
+  <li class="breadcrumb-item">مدیریت سایت</li>
+  <li class="breadcrumb-item active">نقاط عطف</li>
+{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title"><i class="fa fa-flag ml-1"></i> نقاط عطف</h3>
+    <div class="card-tools">
+      <a href="{% url 'dashboard:milestone_create' %}" class="btn btn-success btn-sm">
+        <i class="fa fa-plus"></i> نقطه عطف جدید
+      </a>
+    </div>
+  </div>
+  <div class="card-body p-0">
+    <table class="table table-striped">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>سال</th>
+          <th>عنوان</th>
+          <th>عملیات</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in items %}
+        <tr>
+          <td>{{ forloop.counter }}</td>
+          <td>{{ item.year }}</td>
+          <td>{{ item.title }}</td>
+          <td>
+            <a href="{% url 'dashboard:milestone_edit' item.pk %}" class="btn btn-info btn-xs">
+              <i class="fa fa-edit"></i> ویرایش
+            </a>
+            <a href="{% url 'dashboard:milestone_delete' item.pk %}" class="btn btn-danger btn-xs">
+              <i class="fa fa-trash"></i> حذف
+            </a>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="text-center">موردی وجود ندارد</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

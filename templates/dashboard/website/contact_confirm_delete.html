@@ -1,0 +1,36 @@
+{% extends 'dashboard/base.html' %}
+
+{% block title %}حذف پیام{% endblock %}
+{% block page_title %}حذف پیام{% endblock %}
+
+{% block breadcrumb %}
+  <li class="breadcrumb-item">پیام‌ها</li>
+  <li class="breadcrumb-item"><a href="{% url 'dashboard:contact_list' %}">تماس با ما</a></li>
+  <li class="breadcrumb-item active">حذف</li>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="card-header bg-danger">
+    <h3 class="card-title text-white"><i class="fa fa-trash ml-1"></i> حذف پیام</h3>
+  </div>
+  <div class="card-body">
+    <p>آیا مطمئنی که می‌خوای پیام <strong>{{ contact.name }}</strong> رو حذف کنی؟</p>
+    <div class="card bg-light mb-3">
+      <div class="card-body">
+        <p><strong>موضوع:</strong> {{ contact.subject }}</p>
+        <p><strong>پیام:</strong> {{ contact.body }}</p>
+      </div>
+    </div>
+    <form method="post">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-danger">
+        <i class="fa fa-trash"></i> بله، حذف کن
+      </button>
+      <a href="{% url 'dashboard:contact_list' %}" class="btn btn-secondary">
+        <i class="fa fa-times"></i> انصراف
+      </a>
+    </form>
+  </div>
+</div>
+{% endblock %}

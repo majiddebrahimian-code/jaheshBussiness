@@ -1,0 +1,18 @@
+{% extends 'dashboard/base.html' %}
+{% block title %}حذف{% endblock %}
+{% block page_title %}حذف بخش درباره ما{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="card-header bg-danger">
+    <h3 class="card-title text-white">حذف</h3>
+  </div>
+  <div class="card-body">
+    <p>آیا مطمئنی که می‌خوای <strong>{{ item.title }}</strong> رو حذف کنی؟</p>
+    <form method="post">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-danger"><i class="fa fa-trash"></i> بله، حذف کن</button>
+      <a href="{% url 'dashboard:aboutus_list' %}" class="btn btn-secondary"><i class="fa fa-times"></i> انصراف</a>
+    </form>
+  </div>
+</div>
+{% endblock %}

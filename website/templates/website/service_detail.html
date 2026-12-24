@@ -1,0 +1,133 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}{{ service.title }} | خدمات مشاوره جهش{% endblock %}
+
+{% block extra_css %}
+<style>
+    /* استایل‌های دلخواه شما */
+</style>
+{% endblock %}
+
+{% block main_content %}
+
+<!-- بخش Hero -->
+
+
+<div class="slider-area2"
+
+            {% if site_settings.services_pic %}
+                    style="background-image: url('{{ site_settings.services_pic.url }}'); background-repeat: no-repeat; background-size: cover;"
+            {% else %}
+                style="background-image: url('{% static 'website/img/hero/hero2.jpg' %}'); background-repeat: no-repeat; background-size: cover;"
+            {% endif %}
+>
+    <div class="slider-height2 hero-overly2 d-flex align-items-center">
+        <div class="container">
+            <div class="row">
+                <div class="col-xl-12">
+                    <div class="hero-cap hero-cap2 text-center">
+                        <h2>{{ service.title }}</h2>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- مسیر راهنما (Breadcrumb) -->
+<div class="breadcrumb-area">
+    <div class="container">
+        <nav aria-label="breadcrumb">
+            <ol class="breadcrumb">
+                <li class="breadcrumb-item"><a href="{% url 'index' %}">خانه</a></li>
+                <li class="breadcrumb-item"><a href="{% url 'services' %}">خدمات</a></li>
+                <li class="breadcrumb-item active" aria-current="page">{{ service.title }}</li>
+            </ol>
+        </nav>
+    </div>
+</div>
+
+<!-- بخش اصلی جزئیات سرویس -->
+<div class="service-detail-area section-padding">
+    <div class="container">
+        <div class="row">
+            <!-- سایدبار راست (در RTL) -->
+            <div class="col-lg-4 order-lg-1 order-2">
+                <div class="service-sidebar">
+                    <!-- لیست تمام خدمات -->
+                    <div class="sidebar-widget" data-aos="fade-up">
+                        <h4 class="sidebar-title">سایر خدمات ما</h4>
+                        <ul class="service-list">
+                            {% for s in all_services %}
+                            <li {% if s.id == service.id %}class="active"{% endif %}>
+                                <a href="{% url 'service_detail' s.id %}">
+                                    <i class="fas fa-chevron-left"></i> {{ s.title }}
+                                </a>
+                            </li>
+                            {% endfor %}
+                        </ul>
+                    </div>
+
+                    <!-- باکس تماس سریع -->
+                    <div class="sidebar-widget contact-box" data-aos="fade-up" data-aos-delay="100">
+                        <h4 class="sidebar-title">نیاز به راهنمایی دارید؟</h4>
+                        <p>برای مشاوره رایگان و بررسی پروژه خود با کارشناسان ما تماس بگیرید.</p>
+                        <div class="contact-info">
+                            <div class="info-item">
+                                <i class="fas fa-phone"></i>
+                                <span dir="ltr">{{ site_settings.footer_phone|default:"0911-2901340" }}</span>
+                            </div>
+                            <div class="info-item">
+                                <i class="fas fa-envelope"></i>
+                                <span>{{ site_settings.footer_email|default:"info@jahesh.ir" }}</span>
+                            </div>
+                        </div>
+                        <a href="{% url 'contact_us' %}" class="btn post-btn btn-block">تماس با ما</a>
+                    </div>
+
+                    <!-- باکس دانلود منابع -->
+                  <!--  <div class="sidebar-widget download-box" data-aos="fade-up" data-aos-delay="150">
+                        <h4 class="sidebar-title">منابع مرتبط</h4>
+                        <a href="#" class="download-link">
+                            <i class="fas fa-file-pdf"></i>
+                            <span>بروشور خدمات</span>
+                            <i class="fas fa-download"></i>
+                        </a>
+                        <a href="#" class="download-link">
+                            <i class="fas fa-file-pdf"></i>
+                            <span>مطالعه موردی</span>
+                            <i class="fas fa-download"></i>
+                        </a>
+                        <a href="#" class="download-link">
+                            <i class="fas fa-file-pdf"></i>
+                            <span>معرفی متدولوژی</span>
+                            <i class="fas fa-download"></i>
+                        </a>
+                    </div> -->
+                </div>
+            </div>
+
+            <!-- محتوای اصلی سرویس -->
+            <div class="col-lg-8 order-lg-2 order-1">
+                <div class="service-detail-content">
+                    <!-- تصویر سرویس -->
+                    {% if service.image %}
+                    <div class="service-main-img mb-40" data-aos="fade-up">
+                        <img src="{{ service.image.url }}" alt="{{ service.title }}" class="img-fluid rounded">
+                    </div>
+                    {% endif %}
+
+                    <!-- متن کامل سرویس -->
+                    <div class="service-overview" data-aos="fade-up" data-aos-delay="100">
+                        {{ service.body|safe }}
+                    </div>
+
+                    <!-- در صورت نیاز به بخش‌های اضافه (مثل مزایا، فرآیند، سوالات متداول) می‌توانید 
+                         فیلدهای جداگانه به مدل اضافه کنید یا همان body کافی است -->
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock main_content %}

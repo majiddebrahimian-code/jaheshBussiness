@@ -1,0 +1,19 @@
+{% extends 'dashboard/base.html' %}
+{% block title %}صندوق پیام‌ها{% endblock %}
+{% block page_title %}صندوق پیام‌های تماس{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item">مدیریت پیام‌ها</li><li class="breadcrumb-item active">صندوق پیام‌ها</li>{% endblock %}
+{% block content %}
+<div class="card card-outline card-primary">
+  <div class="card-header"><h3 class="card-title"><i class="fa fa-inbox ml-1"></i> پیام‌های تماس</h3></div>
+  <div class="card-body">
+    <form method="get" class="row align-items-end">
+      <div class="col-md-4 form-group"><label>جست‌وجو</label><input class="form-control" name="q" value="{{ query }}" placeholder="نام، موبایل یا موضوع"></div>
+      <div class="col-md-3 form-group"><label>وضعیت</label><select class="form-control" name="status"><option value="">همه</option>{% for value, label in statuses %}<option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+      <div class="col-md-3 form-group"><label>مسئول رسیدگی</label><select class="form-control" name="assigned_to"><option value="">همه</option>{% for staff in staff_users %}<option value="{{ staff.pk }}" {% if selected_assigned_to == staff.pk|stringformat:'s' %}selected{% endif %}>{{ staff.get_full_name|default:staff.username }}</option>{% endfor %}</select></div>
+      <div class="col-md-2 form-group"><button class="btn btn-primary btn-block"><i class="fa fa-filter"></i> فیلتر</button></div>
+    </form>
+  </div>
+  <div class="card-body p-0 table-responsive"><table class="table table-hover mb-0"><thead><tr><th>فرستنده</th><th>موضوع</th><th>وضعیت</th><th>مسئول</th><th>تاریخ</th><th>عملیات</th></tr></thead><tbody>
+  {% for contact in contacts %}<tr><td><strong>{{ contact.name }}</strong><br><small>{{ contact.phone }}</small></td><td>{{ contact.subject }}<br><small class="text-muted">{{ contact.body|truncatechars:70 }}</small></td><td><span class="badge badge-info">{{ contact.get_status_display }}</span></td><td>{% if contact.assigned_to %}{{ contact.assigned_to.get_full_name|default:contact.assigned_to.username }}{% else %}?{% endif %}</td><td>{{ contact.created_at|date:"Y/m/d H:i" }}</td><td class="text-nowrap"><a href="{% url 'dashboard:contact_detail' contact.pk %}" class="btn btn-primary btn-xs"><i class="fa fa-eye"></i> رسیدگی</a> <a href="{% url 'dashboard:contact_delete' contact.pk %}" class="btn btn-outline-danger btn-xs"><i class="fa fa-trash"></i></a></td></tr>{% empty %}<tr><td colspan="6" class="text-center p-4 text-muted">پیامی مطابق فیلتر شما وجود ندارد.</td></tr>{% endfor %}
+  </tbody></table></div>
+</div>{% endblock %}

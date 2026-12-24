@@ -1,0 +1,39 @@
+{% extends 'dashboard/base.html' %}
+
+{% block title %}حذف درخواست همکاری{% endblock %}
+{% block page_title %}حذف درخواست همکاری{% endblock %}
+
+{% block breadcrumb %}
+  <li class="breadcrumb-item">پیام‌ها</li>
+  <li class="breadcrumb-item"><a href="{% url 'dashboard:career_list' %}">درخواست همکاری</a></li>
+  <li class="breadcrumb-item active">حذف</li>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="card-header bg-danger">
+    <h3 class="card-title text-white"><i class="fa fa-trash ml-1"></i> حذف درخواست همکاری</h3>
+  </div>
+  <div class="card-body">
+    <p>آیا مطمئنی که می‌خوای درخواست <strong>{{ career.name }} {{ career.last_name }}</strong> رو حذف کنی؟</p>
+    <div class="card bg-light mb-3">
+      <div class="card-body">
+        <p><strong>ایمیل:</strong> {{ career.email }}</p>
+        <p><strong>تلفن:</strong> {{ career.phone }}</p>
+        {% if career.cover_letter %}
+          <p><strong>نامه همراه:</strong> {{ career.cover_letter|truncatechars:100 }}</p>
+        {% endif %}
+      </div>
+    </div>
+    <form method="post">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-danger">
+        <i class="fa fa-trash"></i> بله، حذف کن
+      </button>
+      <a href="{% url 'dashboard:career_list' %}" class="btn btn-secondary">
+        <i class="fa fa-times"></i> انصراف
+      </a>
+    </form>
+  </div>
+</div>
+{% endblock %}

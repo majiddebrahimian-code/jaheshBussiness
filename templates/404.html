@@ -1,0 +1,44 @@
+{% load static %}
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>صفحه پیدا نشد</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="{% static 'adminlte/plugins/font-awesome/css/font-awesome.min.css' %}">
+  <link rel="stylesheet" href="{% static 'adminlte/dist/css/adminlte.min.css' %}">
+  <style>
+    body {
+      background: #f4f6f9;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      margin: 0;
+    }
+    .error-box {
+      text-align: center;
+      padding: 40px;
+    }
+    .error-code {
+      font-size: 120px;
+      font-weight: bold;
+      color: #343a40;
+      line-height: 1;
+    }
+    .error-code span {
+      color: #007bff;
+    }
+  </style>
+</head>
+<body>
+<div class="error-box">
+  <div class="error-code">4<span>0</span>4</div>
+  <h3 class="mt-3">صفحه‌ای پیدا نشد!</h3>
+  <p class="text-muted">صفحه‌ای که دنبالش می‌گردی وجود ندارد یا حذف شده.</p>
+  <a href="/" class="btn btn-primary mt-3">
+    <i class="fa fa-home"></i> بازگشت به خانه
+  </a>
+</div>
+</body>
+</html>

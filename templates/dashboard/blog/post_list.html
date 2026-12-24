@@ -1,0 +1,49 @@
+{% extends 'dashboard/base.html' %}
+
+{% block title %}پست‌ها{% endblock %}
+{% block page_title %}پست‌ها{% endblock %}
+
+{% block breadcrumb %}
+  <li class="breadcrumb-item">وبلاگ</li>
+  <li class="breadcrumb-item active">پست‌ها</li>
+{% endblock %}
+
+{% block content %}
+<div class="card card-outline card-primary">
+  <div class="card-header">
+    <h3 class="card-title"><i class="fa fa-file-text ml-1"></i> همه پست‌ها</h3>
+    {% if can_manage_blog %}
+    <div class="card-tools">
+      <a href="{% url 'dashboard:post_trash' %}" class="btn btn-outline-secondary btn-sm"><i class="fa fa-trash"></i> سطل زباله</a>
+      <a href="{% url 'dashboard:post_create' %}" class="btn btn-success btn-sm"><i class="fa fa-plus"></i> پست جدید</a>
+    </div>
+    {% endif %}
+  </div>
+  <div class="card-body border-bottom">
+    <form method="get" class="form-row align-items-end">
+      <div class="col-md-4 form-group mb-md-0"><label for="q">جست‌وجو در عنوان</label><input id="q" name="q" value="{{ query }}" class="form-control"></div>
+      <div class="col-md-3 form-group mb-md-0"><label for="status">وضعیت</label><select id="status" name="status" class="form-control"><option value="">همه</option>{% for value, label in statuses %}<option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+      <div class="col-md-3 form-group mb-md-0"><label for="category">دسته‌بندی</label><select id="category" name="category" class="form-control"><option value="">همه</option>{% for category in categories %}<option value="{{ category.pk }}" {% if selected_category == category.pk|stringformat:'s' %}selected{% endif %}>{{ category.name }}</option>{% endfor %}</select></div>
+      <div class="col-md-2"><button class="btn btn-primary btn-block" type="submit"><i class="fa fa-filter"></i> اعمال</button></div>
+    </form>
+  </div>
+  <div class="card-body p-0 table-responsive">
+    <table class="table table-striped mb-0">
+      <thead><tr><th>عنوان</th><th>دسته‌بندی</th><th>نویسنده</th><th>وضعیت</th><th>انتشار</th><th>عملیات</th></tr></thead>
+      <tbody>
+        {% for post in posts %}
+        <tr>
+          <td>{{ post.title }}</td><td>{{ post.category|default:"—" }}</td><td>{{ post.author.get_full_name|default:post.author.username }}</td>
+          <td><span class="badge {% if post.status == 'published' %}badge-success{% elif post.status == 'scheduled' %}badge-info{% else %}badge-warning{% endif %}">{{ post.get_status_display }}</span></td>
+          <td>{{ post.publish|date:"Y/m/d H:i" }}</td>
+          <td>{% if can_manage_blog %}<a href="{% url 'dashboard:post_edit' post.pk %}" class="btn btn-info btn-xs"><i class="fa fa-edit"></i> ویرایش</a> <a href="{% url 'dashboard:post_delete' post.pk %}" class="btn btn-danger btn-xs"><i class="fa fa-trash"></i> انتقال</a>{% else %}<span class="text-muted">فقط مشاهده</span>{% endif %}</td>
+        </tr>
+        {% empty %}<tr><td colspan="6" class="text-center py-4">پستی مطابق این فیلتر وجود ندارد.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if page_obj.paginator.num_pages > 1 %}
+  <div class="card-footer"><ul class="pagination pagination-sm m-0 float-left">{% if page_obj.has_previous %}<li class="page-item"><a class="page-link" href="?q={{ query|urlencode }}&status={{ selected_status }}&category={{ selected_category }}&page={{ page_obj.previous_page_number }}">قبلی</a></li>{% endif %}<li class="page-item disabled"><span class="page-link">{{ page_obj.number }} از {{ page_obj.paginator.num_pages }}</span></li>{% if page_obj.has_next %}<li class="page-item"><a class="page-link" href="?q={{ query|urlencode }}&status={{ selected_status }}&category={{ selected_category }}&page={{ page_obj.next_page_number }}">بعدی</a></li>{% endif %}</ul></div>
+  {% endif %}
+</div>
+{% endblock %}

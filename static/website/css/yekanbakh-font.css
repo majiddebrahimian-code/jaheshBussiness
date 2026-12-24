@@ -1,0 +1,23 @@
+@font-face {
+    font-family: 'YekanBakhFaNum';
+    src: url('../fonts/YekanBakhFaNum-Regular.woff') format('woff');
+    font-weight: normal;
+    font-style: normal;
+}
+@font-face {
+    font-family: 'YekanBakhFaNum_bold';
+    src: url('../fonts/YekanBakhFaNum-Bold.woff') format('woff');
+
+}
+
+/* اعمال فونت به تمام بدنه سایت */
+body, h2, h3, h4, h5, h6, p, a, li, span, div, button, input, textarea, label {
+    font-family: 'YekanBakhFaNum', sans-serif !important;
+}
+
+h1 {
+  font-family: 'YekanBakhFaNum_bold', sans-serif !important;
+  font-size: 1rem;          /* حدود ۳۲px – متوسط و خوانا */
+  font-weight: 100;         /* وزن متوسط */
+  line-height: 1.5;
+}

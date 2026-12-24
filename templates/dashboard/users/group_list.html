@@ -1,0 +1,54 @@
+{% extends 'dashboard/base.html' %}
+
+{% block title %}نقش‌ها{% endblock %}
+{% block page_title %}نقش‌ها{% endblock %}
+
+{% block breadcrumb %}
+  <li class="breadcrumb-item"><a href="{% url 'dashboard:user_list' %}">کاربران</a></li>
+  <li class="breadcrumb-item active">نقش‌ها</li>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title"><i class="fa fa-shield ml-1"></i> نقش‌ها</h3>
+    <div class="card-tools">
+      <a href="{% url 'dashboard:group_create' %}" class="btn btn-success btn-sm">
+        <i class="fa fa-plus"></i> نقش جدید
+      </a>
+    </div>
+  </div>
+  <div class="card-body p-0">
+    <table class="table table-striped">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>نام نقش</th>
+          <th>تعداد کاربران</th>
+          <th>عملیات</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for group in groups %}
+        <tr>
+          <td>{{ forloop.counter }}</td>
+          <td>{{ group.display_name }}</td>
+          <td>{{ group.user_set.count }}</td>
+          <td>
+            {% if group.is_system_role %}
+              <span class="badge badge-info">نقش سیستمی</span>
+            {% else %}
+              <a href="{% url 'dashboard:group_delete' group.pk %}" class="btn btn-danger btn-xs"><i class="fa fa-trash"></i> حذف</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="4" class="text-center">نقشی وجود ندارد</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

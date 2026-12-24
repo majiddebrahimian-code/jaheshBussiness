@@ -1,0 +1,129 @@
+{% extends 'dashboard/base.html' %}
+
+{% block title %}داشبورد{% endblock %}
+{% block page_title %}داشبورد{% endblock %}
+{% block menu_dashboard %}active{% endblock %}
+
+{% block breadcrumb %}
+  <li class="breadcrumb-item active">داشبورد</li>
+{% endblock %}
+
+{% block content %}
+
+{# --- آمار کلی --- #}
+<div class="row">
+  <div class="col-lg-3 col-6">
+    <div class="small-box bg-info">
+      <div class="inner">
+        <h3>{{ total_posts }}</h3>
+        <p>پست‌های بلاگ</p>
+      </div>
+      <div class="icon"><i class="fa fa-file-text"></i></div>
+      <a href="{% url 'dashboard:post_list' %}" class="small-box-footer">مشاهده <i class="fa fa-arrow-circle-left"></i></a>
+    </div>
+  </div>
+  <div class="col-lg-3 col-6">
+    <div class="small-box bg-success">
+      <div class="inner">
+        <h3>{{ total_newsletter }}</h3>
+        <p>اعضای خبرنامه</p>
+      </div>
+      <div class="icon"><i class="fa fa-envelope"></i></div>
+      <a href="{% url 'dashboard:newsletter_list' %}" class="small-box-footer">مشاهده <i class="fa fa-arrow-circle-left"></i></a>
+    </div>
+  </div>
+  <div class="col-lg-3 col-6">
+    <div class="small-box bg-warning">
+      <div class="inner">
+        <h3>{{ total_contacts }}</h3>
+        <p>پیام‌های تماس</p>
+      </div>
+      <div class="icon"><i class="fa fa-comments"></i></div>
+      <a href="{% url 'dashboard:contact_list' %}" class="small-box-footer">مشاهده <i class="fa fa-arrow-circle-left"></i></a>
+    </div>
+  </div>
+  <div class="col-lg-3 col-6">
+    <div class="small-box bg-danger">
+      <div class="inner">
+        <h3>{{ total_careers }}</h3>
+        <p>درخواست همکاری</p>
+      </div>
+      <div class="icon"><i class="fa fa-users"></i></div>
+      <a href="{% url 'dashboard:career_list' %}" class="small-box-footer">مشاهده <i class="fa fa-arrow-circle-left"></i></a>
+    </div>
+  </div>
+</div>
+
+{# --- جداول --- #}
+<div class="row">
+
+  {# آخرین پیام‌های تماس #}
+  <div class="col-md-6">
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title"><i class="fa fa-comments ml-1"></i> آخرین پیام‌های تماس</h3>
+      </div>
+      <div class="card-body p-0">
+        <table class="table table-striped">
+          <thead>
+            <tr>
+              <th>نام</th>
+              <th>موضوع</th>
+              <th>تاریخ</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for contact in recent_contacts %}
+            <tr>
+              <td>{{ contact.name }}</td>
+              <td>{{ contact.subject }}</td>
+              <td>{{ contact.created_at|date:"Y/m/d" }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="3" class="text-center">پیامی وجود ندارد</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  {# آخرین پست‌ها #}
+  <div class="col-md-6">
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title"><i class="fa fa-file-text ml-1"></i> آخرین پست‌ها</h3>
+      </div>
+      <div class="card-body p-0">
+        <table class="table table-striped">
+          <thead>
+            <tr>
+              <th>عنوان</th>
+              <th>وضعیت</th>
+              <th>تاریخ</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for post in recent_posts %}
+            <tr>
+              <td>{{ post.title }}</td>
+              <td>
+                {% if post.status == 'published' %}
+                  <span class="badge badge-success">منتشر شده</span>
+                {% else %}
+                  <span class="badge badge-warning">پیش‌نویس</span>
+                {% endif %}
+              </td>
+              <td>{{ post.publish|date:"Y/m/d" }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="3" class="text-center">پستی وجود ندارد</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+</div>
+{% endblock %}
