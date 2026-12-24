@@ -1,7 +1,7 @@
 asgiref==3.11.1
 bleach==4.1.0
 Django==6.0.5
-django-adminlte4==0.1.1
+django-adminlte3
 django-summernote==0.8.20.0
 packaging==26.2
 pillow==12.2.0
@@ -9,3 +9,5 @@ six==1.17.0
 sqlparse==0.5.5
 tzdata==2026.2
 webencodings==0.5.1
+PyMySQL
+whitenoise
