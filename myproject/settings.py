@@ -54,6 +54,7 @@ INSTALLED_APPS = [
     "website",
     "blog",
     "dashboard",
+    "content_agent",
 ]
 
 SWEETIFY_SWEETALERT_LIBRARY = "sweetalert2"
