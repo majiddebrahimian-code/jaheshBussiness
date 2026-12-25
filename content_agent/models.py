@@ -4,14 +4,14 @@ from django.conf import settings
 class SourceAccount(models.Model):
     """An X account monitored by the content agent."""
 
-    username = models.CharField(max_length=100)
+    username = models.CharField(max_length=15)
     external_id = models.CharField(
         max_length=100,
         unique=True,
         null=True,
         blank=True,
     )
-    is_active = models.BooleanField(default=True)
+    is_active = models.BooleanField(default=False)
     initial_fetch_count = models.PositiveIntegerField(default=10)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -255,7 +255,7 @@ class InternalLinkSuggestion(models.Model):
     )
 
     reviewed_by = models.ForeignKey(
-        "auth.User",
+        settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
