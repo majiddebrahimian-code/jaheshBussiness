@@ -1,4 +1,6 @@
 import csv
+from django.db import transaction
+from content_agent.models import SourceAccount
 # جدید
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
@@ -8,6 +10,7 @@ from django.http import HttpResponse
 from django.core.paginator import Paginator
 from django.db.models import Count, Q
 from django.views.decorators.http import require_POST
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.contrib.auth import get_user_model, login, logout, authenticate
 from blog.models import Post, Category, Comment
 
@@ -55,6 +58,9 @@ from .forms import (
     ContactManagementForm,
     CareerManagementForm,
 )
+
+
+
 
 User = get_user_model()
 
@@ -109,14 +115,16 @@ from django.utils.text import slugify
 
 
 def _unique_post_slug(title, exclude_pk=None):
-    base_slug = slugify(title, allow_unicode=True) or "post"
+    max_length = Post._meta.get_field("slug").max_length
+    base_slug = (slugify(title, allow_unicode=True) or "post")[:max_length]
     slug = base_slug
     suffix = 1
     queryset = Post.objects.all()
     if exclude_pk:
         queryset = queryset.exclude(pk=exclude_pk)
     while queryset.filter(slug=slug).exists():
-        slug = f"{base_slug}-{suffix}"
+        ending = f"-{suffix}"
+        slug = f"{base_slug[:max_length - len(ending)]}{ending}"
         suffix += 1
     return slug
 
@@ -272,11 +280,36 @@ SITE_SETTING_IMAGE_FIELDS = {
 }
 
 
+def _sync_content_agent_account(username, fetch_count):
+    """Keep the selected X account synchronized with the singleton site settings."""
+    username = username.strip()
+    if not username:
+        SourceAccount.objects.filter(is_active=True).update(is_active=False)
+        return None
+
+    account = SourceAccount.objects.filter(username__iexact=username).first()
+    if account is None:
+        account = SourceAccount(username=username)
+
+    account.initial_fetch_count = fetch_count
+    # A previously verified account can be reactivated immediately.
+    account.is_active = bool(account.external_id)
+    account.save()
+
+    # Jahesh currently has one configured X account.
+    SourceAccount.objects.filter(is_active=True).exclude(pk=account.pk).update(
+        is_active=False
+    )
+    return account
+
+
 @login_required
 @website_manager_required
 def site_setting(request):
     setting = SiteSetting.objects.first()
+
     if request.method == "POST":
+        # Preserve the existing separate image-removal action.
         remove_field = request.POST.get("remove_image", "")
         if remove_field:
             if remove_field not in SITE_SETTING_IMAGE_FIELDS:
@@ -288,24 +321,38 @@ def site_setting(request):
                 setattr(setting, remove_field, None)
                 setting.save(update_fields=[remove_field])
                 log_action(
-                    request,
-                    "website.settings.image_removed",
-                    setting,
-                    {"field": remove_field, "changes": changed_fields(before, snapshot(setting))},
+                    request, "website.settings.image_removed", setting,
+                    {"field": remove_field, "changes": changed_fields(before, snapshot(setting))}
                 )
-                messages.success(request, "\u062a\u0635\u0648\u06cc\u0631 \u0628\u0627 \u0645\u0648\u0641\u0642\u06cc\u062a \u062d\u0630\u0641 \u0634\u062f \u0648 \u0646\u0633\u062e\u0647\u0654 \u067e\u06cc\u0634\u200c\u0641\u0631\u0636 \u0646\u0645\u0627\u06cc\u0634 \u062f\u0627\u062f\u0647 \u0645\u06cc\u200c\u0634\u0648\u062f.")
+                messages.success(request, "تصویر با موفقیت حذف شد.")
             return redirect("dashboard:site_setting")
+
         before = snapshot(setting) if setting else {}
         form = SiteSettingForm(request.POST, request.FILES, instance=setting)
         if form.is_valid():
-            setting = form.save()
-            action = "website.settings.created" if not before else "website.settings.updated"
-            changes = {"after": snapshot(setting)} if not before else changed_fields(before, snapshot(setting))
-            log_action(request, action, setting, changes)
+            with transaction.atomic():
+                setting = form.save(commit=False)
+                setting.x_username = (setting.x_username or "").strip()
+                setting.save()
+                form.save_m2m()
+                fetch_count = form.cleaned_data.get("initial_fetch_count")
+                if fetch_count is None:
+                    fetch_count = 10
+                _sync_content_agent_account(setting.x_username, fetch_count)
+
+                action = "website.settings.created" if not before else "website.settings.updated"
+                changes = {"after": snapshot(setting)} if not before else changed_fields(before, snapshot(setting))
+                log_action(request, action, setting, changes)
+
             messages.success(request, "تنظیمات سایت با موفقیت ذخیره شد.")
             return redirect("dashboard:site_setting")
     else:
         form = SiteSettingForm(instance=setting)
+        if setting and setting.x_username:
+            account = SourceAccount.objects.filter(username__iexact=setting.x_username.strip()).first()
+            if account:
+                form.initial["initial_fetch_count"] = account.initial_fetch_count
+
     return render(request, "dashboard/website/site_setting.html", {"form": form})
 
 
@@ -631,7 +678,12 @@ def newsletter_toggle(request, pk):
     newsletter.save(update_fields=["is_active", "unsubscribed_at"])
     log_action(request, "messages.newsletter.activated" if newsletter.is_active else "messages.newsletter.deactivated", newsletter, changed_fields(before, snapshot(newsletter)))
     messages.success(request, "وضعیت عضویت خبرنامه به‌روزرسانی شد.")
-    return redirect(request.POST.get("next") or "dashboard:newsletter_list")
+    next_url = request.POST.get("next", "")
+    if next_url and url_has_allowed_host_and_scheme(
+        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return redirect(next_url)
+    return redirect("dashboard:newsletter_list")
 
 
 @login_required

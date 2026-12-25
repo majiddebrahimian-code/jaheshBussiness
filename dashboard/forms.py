@@ -93,6 +93,22 @@ class SiteSettingForm(forms.ModelForm):
         "home_case_image",
     )
 
+    initial_fetch_count = forms.IntegerField(
+        label="تعداد توییت‌های اولیه",
+        min_value=1,
+        max_value=100,
+        initial=10,
+        required=False,
+        widget=forms.NumberInput(
+            attrs={
+                "class": "form-control",
+                "min": 1,
+                "max": 100,
+            }
+        ),
+    )
+
+
     class Meta:
         model = SiteSetting
         fields = [
