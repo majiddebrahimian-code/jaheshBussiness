@@ -79,6 +79,13 @@ class SiteSetting(models.Model):
     linkedin_link = models.URLField(
         blank=True, null=True, verbose_name="لینک لینکدین"
     )  # نام را اصلاح کردم
+    x_username = models.CharField(
+        max_length=15,
+        blank=True,
+        default="",
+        verbose_name="نام کاربری X  ",
+        help_text="مثال: maedeh_raheb"
+    )
     site_title = models.CharField(
         max_length=200, blank=True, verbose_name="عنوان سایت (SEO)"
     )

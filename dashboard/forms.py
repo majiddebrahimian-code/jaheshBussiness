@@ -100,7 +100,7 @@ class SiteSettingForm(forms.ModelForm):
             "website_loading_pic", "hero_title", "hero_subject", "hero_descr",
             "hero_pic", "video_intro_title", "video_intro_body", "video_intro_link",
             "cta_title", "cta_body", "footer_phone", "footer_email", "footer_address",
-            "working_hours", "footer_copyright", "instagram_link", "linkedin_link",
+            "working_hours", "footer_copyright", "instagram_link", "linkedin_link","x_username",
             "about_us_pic", "services_pic", "blog_pic", "contact_us_pic", "career_pic",
             "home_case_kicker", "home_case_title", "home_case_body",
             "home_case_item_one", "home_case_item_two", "home_case_item_three",
@@ -124,6 +124,14 @@ class SiteSettingForm(forms.ModelForm):
             "footer_copyright": forms.TextInput(attrs={"class": "form-control"}),
             "instagram_link": forms.URLInput(attrs={"class": "form-control"}),
             "linkedin_link": forms.URLInput(attrs={"class": "form-control"}),
+            "x_username": forms.TextInput(
+                attrs={
+                    "class": "form-control",
+                    "placeholder": "مثال: Madeh_raheb",
+                    "dir": "ltr",
+                    "maxlength": "15",
+                    }
+            ),
             "working_hours": forms.TextInput(attrs={"class": "form-control"}),
             "hero_pic": forms.FileInput(attrs={"class": "form-control-file", "accept": "image/*"}),
             "website_favicon": forms.FileInput(attrs={"class": "form-control-file", "accept": "image/*"}),
