@@ -4,53 +4,416 @@
 {% block extra_head %}
 {{ form.media }}
 <style>
+    .settings-section { border: 1px solid #dee2e6; border-radius: .5rem; margin-bottom: 1rem; background: #fff; }
+    .settings-section > summary { padding: 1rem; cursor: pointer; font-weight: 600; list-style: none; }
+    .settings-section > summary::-webkit-details-marker { display: none; }
+    .settings-section > summary::after { content: "+"; float: left; }
+    .settings-section[open] > summary::after { content: "−"; }
+    .settings-body { padding: 1rem; border-top: 1px solid #dee2e6; }
     .image-upload-card { height: 100%; padding: 14px; background: #f8fafc; border: 1px solid #e5e7eb; border-radius: 14px; }
     .image-upload-card label { display: block; margin-bottom: 10px; font-weight: 700; }
-    .image-preview { width: 100%; height: 145px; margin-bottom: 12px; object-fit: cover; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; box-shadow: 0 6px 18px rgba(15, 23, 42, .12); }
+    .image-preview { width: 100%; height: 145px; margin-bottom: 12px; object-fit: cover; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; }
     .image-preview--contain { object-fit: contain; padding: 10px; }
     .image-placeholder { display: flex; align-items: center; justify-content: center; height: 145px; margin-bottom: 12px; color: #64748b; background: #fff; border: 2px dashed #cbd5e1; border-radius: 12px; }
-    .public-theme-card .form-control-color { width: 100%; min-width: 100%; height: 44px; padding: 4px; cursor: pointer; }
+    .settings-section input[type=color] { width: 100%; height: 44px; cursor: pointer; }
 </style>
 {% endblock %}
-{% block breadcrumb %}<li class="breadcrumb-item">مدیریت سایت</li><li class="breadcrumb-item active">تنظیمات سایت</li>{% endblock %}
+{% block breadcrumb %}
+<li class="breadcrumb-item">مدیریت سایت</li>
+<li class="breadcrumb-item active">تنظیمات سایت</li>
+{% endblock %}
 {% block content %}
 <form method="post" enctype="multipart/form-data" novalidate>
-  {% csrf_token %}
-  {{ form.non_field_errors }}
-  <div class="card card-outline card-primary">
-    <div class="card-header"><h3 class="card-title"><i class="fa fa-globe ml-1"></i> هویت و سئوی سایت</h3></div>
-    <div class="card-body"><div class="row"><div class="col-md-6 form-group"><label>{{ form.site_title.label }}</label>{{ form.site_title }}{{ form.site_title.errors }}</div><div class="col-md-6 form-group"><div class="image-upload-card"><label>{{ form.website_logo.label }}</label>{% if form.instance.website_logo %}<img class="image-preview image-preview--contain" src="{{ form.instance.website_logo.url }}" alt="{{ form.website_logo.label }}">{% else %}<div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>{% endif %}{{ form.website_logo }}{{ form.website_logo.errors }}{% if form.instance.website_logo %}<button type="submit" name="remove_image" value="website_logo" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('&#1570;&#1740;&#1575; &#1575;&#1586; &#1581;&#1584;&#1601; &#1575;&#1740;&#1606; &#1578;&#1589;&#1608;&#1740;&#1585; &#1605;&#1591;&#1605;&#1574;&#1606; &#1607;&#1587;&#1578;&#1740;&#1583;&#1567;')"><i class="fa fa-trash"></i> &#1581;&#1584;&#1601; &#1578;&#1589;&#1608;&#1740;&#1585;</button>{% endif %}</div></div><div class="col-md-8 form-group"><label>{{ form.site_descr.label }}</label>{{ form.site_descr }}{{ form.site_descr.errors }}</div><div class="col-md-2 form-group"><div class="image-upload-card"><label>{{ form.website_favicon.label }}</label>{% if form.instance.website_favicon %}<img class="image-preview image-preview--contain" src="{{ form.instance.website_favicon.url }}" alt="{{ form.website_favicon.label }}">{% else %}<div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>{% endif %}{{ form.website_favicon }}{{ form.website_favicon.errors }}{% if form.instance.website_favicon %}<button type="submit" name="remove_image" value="website_favicon" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('&#1570;&#1740;&#1575; &#1575;&#1586; &#1581;&#1584;&#1601; &#1575;&#1740;&#1606; &#1578;&#1589;&#1608;&#1740;&#1585; &#1605;&#1591;&#1605;&#1574;&#1606; &#1607;&#1587;&#1578;&#1740;&#1583;&#1567;')"><i class="fa fa-trash"></i> &#1581;&#1584;&#1601; &#1578;&#1589;&#1608;&#1740;&#1585;</button>{% endif %}</div></div><div class="col-md-2 form-group"><div class="image-upload-card"><label>{{ form.website_loading_pic.label }}</label>{% if form.instance.website_loading_pic %}<img class="image-preview" src="{{ form.instance.website_loading_pic.url }}" alt="{{ form.website_loading_pic.label }}">{% else %}<div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>{% endif %}{{ form.website_loading_pic }}{{ form.website_loading_pic.errors }}{% if form.instance.website_loading_pic %}<button type="submit" name="remove_image" value="website_loading_pic" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('&#1570;&#1740;&#1575; &#1575;&#1586; &#1581;&#1584;&#1601; &#1575;&#1740;&#1606; &#1578;&#1589;&#1608;&#1740;&#1585; &#1605;&#1591;&#1605;&#1574;&#1606; &#1607;&#1587;&#1578;&#1740;&#1583;&#1567;')"><i class="fa fa-trash"></i> &#1581;&#1584;&#1601; &#1578;&#1589;&#1608;&#1740;&#1585;</button>{% endif %}</div></div></div></div>
-  </div>
-  <div class="card card-outline card-info">
-    <div class="card-header"><h3 class="card-title"><i class="fa fa-home ml-1"></i> صفحه اصلی</h3></div>
-    <div class="card-body"><div class="row"><div class="col-md-6 form-group"><label>{{ form.hero_title.label }}</label>{{ form.hero_title }}{{ form.hero_title.errors }}</div><div class="col-md-6 form-group"><label>{{ form.hero_subject.label }}</label>{{ form.hero_subject }}{{ form.hero_subject.errors }}</div><div class="col-md-8 form-group"><label>{{ form.hero_descr.label }}</label>{{ form.hero_descr }}{{ form.hero_descr.errors }}</div><div class="col-md-4 form-group"><div class="image-upload-card"><label>{{ form.hero_pic.label }}</label>{% if form.instance.hero_pic %}<img class="image-preview" src="{{ form.instance.hero_pic.url }}" alt="{{ form.hero_pic.label }}">{% else %}<div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>{% endif %}{{ form.hero_pic }}{{ form.hero_pic.errors }}{% if form.instance.hero_pic %}<button type="submit" name="remove_image" value="hero_pic" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('&#1570;&#1740;&#1575; &#1575;&#1586; &#1581;&#1584;&#1601; &#1575;&#1740;&#1606; &#1578;&#1589;&#1608;&#1740;&#1585; &#1605;&#1591;&#1605;&#1574;&#1606; &#1607;&#1587;&#1578;&#1740;&#1583;&#1567;')"><i class="fa fa-trash"></i> &#1581;&#1584;&#1601; &#1578;&#1589;&#1608;&#1740;&#1585;</button>{% endif %}</div></div><div class="col-md-6 form-group"><label>{{ form.video_intro_title.label }}</label>{{ form.video_intro_title }}{{ form.video_intro_title.errors }}</div><div class="col-md-6 form-group"><label>{{ form.video_intro_link.label }}</label>{{ form.video_intro_link }}{{ form.video_intro_link.errors }}</div><div class="col-12 form-group"><label>{{ form.video_intro_body.label }}</label>{{ form.video_intro_body }}{{ form.video_intro_body.errors }}</div><div class="col-md-6 form-group"><label>{{ form.cta_title.label }}</label>{{ form.cta_title }}{{ form.cta_title.errors }}</div><div class="col-md-6 form-group"><label>{{ form.cta_body.label }}</label>{{ form.cta_body }}{{ form.cta_body.errors }}</div></div></div>
-  </div>
-  <div class="card card-outline card-warning"><div class="card-header"><h3 class="card-title">بخش مسیر رشد صفحهٔ اصلی</h3></div><div class="card-body"><div class="row"><div class="col-md-6 form-group"><label>{{ form.home_case_kicker.label }}</label>{{ form.home_case_kicker }}</div><div class="col-md-6 form-group"><label>{{ form.home_case_title.label }}</label>{{ form.home_case_title }}</div><div class="col-12 form-group"><label>{{ form.home_case_body.label }}</label>{{ form.home_case_body }}</div><div class="col-md-4 form-group"><label>{{ form.home_case_item_one.label }}</label>{{ form.home_case_item_one }}</div><div class="col-md-4 form-group"><label>{{ form.home_case_item_two.label }}</label>{{ form.home_case_item_two }}</div><div class="col-md-4 form-group"><label>{{ form.home_case_item_three.label }}</label>{{ form.home_case_item_three }}</div><div class="col-md-6 form-group"><label>{{ form.home_case_button_text.label }}</label>{{ form.home_case_button_text }}</div><div class="col-md-6 form-group"><div class="image-upload-card"><label>{{ form.home_case_image.label }}</label>{% if form.instance.home_case_image %}<img class="image-preview" src="{{ form.instance.home_case_image.url }}" alt="{{ form.home_case_image.label }}">{% else %}<div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>{% endif %}{{ form.home_case_image }}{{ form.home_case_image.errors }}{% if form.instance.home_case_image %}<button type="submit" name="remove_image" value="home_case_image" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('&#1570;&#1740;&#1575; &#1575;&#1586; &#1581;&#1584;&#1601; &#1575;&#1740;&#1606; &#1578;&#1589;&#1608;&#1740;&#1585; &#1605;&#1591;&#1605;&#1574;&#1606; &#1607;&#1587;&#1578;&#1740;&#1583;&#1567;')"><i class="fa fa-trash"></i> &#1581;&#1584;&#1601; &#1578;&#1589;&#1608;&#1740;&#1585;</button>{% endif %}</div></div></div></div></div><div class="card card-outline card-warning public-theme-card">
-    <div class="card-header"><h3 class="card-title"><i class="fa fa-paint-brush ml-1"></i> &#1585;&#1606;&#1711;&#8204;&#1576;&#1606;&#1583;&#1740; &#1589;&#1601;&#1581;&#1607; &#1593;&#1605;&#1608;&#1605;&#1740; &#1587;&#1575;&#1740;&#1578;</h3></div>
-    <div class="card-body"><p class="text-muted mb-3">&#1585;&#1606;&#1711;&#8204;&#1607;&#1575; &#1576;&#1604;&#1575;&#1601;&#1575;&#1589;&#1604;&#1607; &#1585;&#1608;&#1740; &#1589;&#1601;&#1581;&#1607;&#8204;&#1607;&#1575;&#1740; &#1593;&#1605;&#1608;&#1605;&#1740; &#1587;&#1575;&#1740;&#1578; &#1575;&#1593;&#1605;&#1575;&#1604; &#1605;&#1740;&#8204;&#1588;&#1608;&#1606;&#1583;.</p><div class="row"><div class="col-md form-group"><label>{{ form.public_header_color.label }}</label>{{ form.public_header_color }}{{ form.public_header_color.errors }}</div><div class="col-md form-group"><label>{{ form.public_primary_color.label }}</label>{{ form.public_primary_color }}{{ form.public_primary_color.errors }}</div><div class="col-md form-group"><label>{{ form.public_accent_color.label }}</label>{{ form.public_accent_color }}{{ form.public_accent_color.errors }}</div><div class="col-md form-group"><label>{{ form.public_background_color.label }}</label>{{ form.public_background_color }}{{ form.public_background_color.errors }}</div><div class="col-md form-group"><label>{{ form.public_text_color.label }}</label>{{ form.public_text_color }}{{ form.public_text_color.errors }}</div></div></div>
-  </div>
-  <div class="card card-outline card-success">
-    <div class="card-header"><h3 class="card-title"><i class="fa fa-phone ml-1"></i> تماس و شبکه‌های اجتماعی</h3></div>
-    <div class="card-body"><div class="row"><div class="col-md-4 form-group"><label>{{ form.footer_phone.label }}</label>{{ form.footer_phone }}{{ form.footer_phone.errors }}</div><div class="col-md-4 form-group"><label>{{ form.footer_email.label }}</label>{{ form.footer_email }}{{ form.footer_email.errors }}</div><div class="col-md-4 form-group"><label>{{ form.working_hours.label }}</label>{{ form.working_hours }}{{ form.working_hours.errors }}</div><div class="col-md-6 form-group"><label>{{ form.footer_address.label }}</label>{{ form.footer_address }}{{ form.footer_address.errors }}</div><div class="col-md-6 form-group"><label>{{ form.footer_copyright.label }}</label>{{ form.footer_copyright }}{{ form.footer_copyright.errors }}</div><div class="col-md-6 form-group"><label>{{ form.instagram_link.label }}</label>{{ form.instagram_link }}{{ form.instagram_link.errors }}</div><div class="col-md-6 form-group"><label>{{ form.linkedin_link.label }}</label>{{ form.linkedin_link }}{{ form.linkedin_link.errors }}</div>
-  
-      <div class="col-md-6 form-group">
-        <label>
-          {{ form.x_username.label }}</label>
-          {{ form.x_username }}
-          {{ form.x_username.errors }}
-      </div>
-      <div class="mb-3">
-          {{ form.initial_fetch_count.label_tag }}
-          {{ form.initial_fetch_count }}
-          {{ form.initial_fetch_count.errors }}
-      </div>
-    </div></div>
-
-  </div>
-  <div class="card card-outline card-secondary">
-    <div class="card-header"><h3 class="card-title"><i class="fa fa-picture-o ml-1"></i> تصاویر صفحات</h3></div>
-    <div class="card-body"><div class="row"><div class="col-md-4 form-group"><div class="image-upload-card"><label>{{ form.about_us_pic.label }}</label>{% if form.instance.about_us_pic %}<img class="image-preview" src="{{ form.instance.about_us_pic.url }}" alt="{{ form.about_us_pic.label }}">{% else %}<div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>{% endif %}{{ form.about_us_pic }}{{ form.about_us_pic.errors }}{% if form.instance.about_us_pic %}<button type="submit" name="remove_image" value="about_us_pic" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('&#1570;&#1740;&#1575; &#1575;&#1586; &#1581;&#1584;&#1601; &#1575;&#1740;&#1606; &#1578;&#1589;&#1608;&#1740;&#1585; &#1605;&#1591;&#1605;&#1574;&#1606; &#1607;&#1587;&#1578;&#1740;&#1583;&#1567;')"><i class="fa fa-trash"></i> &#1581;&#1584;&#1601; &#1578;&#1589;&#1608;&#1740;&#1585;</button>{% endif %}</div></div><div class="col-md-4 form-group"><div class="image-upload-card"><label>{{ form.services_pic.label }}</label>{% if form.instance.services_pic %}<img class="image-preview" src="{{ form.instance.services_pic.url }}" alt="{{ form.services_pic.label }}">{% else %}<div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>{% endif %}{{ form.services_pic }}{{ form.services_pic.errors }}{% if form.instance.services_pic %}<button type="submit" name="remove_image" value="services_pic" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('&#1570;&#1740;&#1575; &#1575;&#1586; &#1581;&#1584;&#1601; &#1575;&#1740;&#1606; &#1578;&#1589;&#1608;&#1740;&#1585; &#1605;&#1591;&#1605;&#1574;&#1606; &#1607;&#1587;&#1578;&#1740;&#1583;&#1567;')"><i class="fa fa-trash"></i> &#1581;&#1584;&#1601; &#1578;&#1589;&#1608;&#1740;&#1585;</button>{% endif %}</div></div><div class="col-md-4 form-group"><div class="image-upload-card"><label>{{ form.blog_pic.label }}</label>{% if form.instance.blog_pic %}<img class="image-preview" src="{{ form.instance.blog_pic.url }}" alt="{{ form.blog_pic.label }}">{% else %}<div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>{% endif %}{{ form.blog_pic }}{{ form.blog_pic.errors }}{% if form.instance.blog_pic %}<button type="submit" name="remove_image" value="blog_pic" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('&#1570;&#1740;&#1575; &#1575;&#1586; &#1581;&#1584;&#1601; &#1575;&#1740;&#1606; &#1578;&#1589;&#1608;&#1740;&#1585; &#1605;&#1591;&#1605;&#1574;&#1606; &#1607;&#1587;&#1578;&#1740;&#1583;&#1567;')"><i class="fa fa-trash"></i> &#1581;&#1584;&#1601; &#1578;&#1589;&#1608;&#1740;&#1585;</button>{% endif %}</div></div><div class="col-md-6 form-group"><div class="image-upload-card"><label>{{ form.contact_us_pic.label }}</label>{% if form.instance.contact_us_pic %}<img class="image-preview" src="{{ form.instance.contact_us_pic.url }}" alt="{{ form.contact_us_pic.label }}">{% else %}<div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>{% endif %}{{ form.contact_us_pic }}{{ form.contact_us_pic.errors }}{% if form.instance.contact_us_pic %}<button type="submit" name="remove_image" value="contact_us_pic" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('&#1570;&#1740;&#1575; &#1575;&#1586; &#1581;&#1584;&#1601; &#1575;&#1740;&#1606; &#1578;&#1589;&#1608;&#1740;&#1585; &#1605;&#1591;&#1605;&#1574;&#1606; &#1607;&#1587;&#1578;&#1740;&#1583;&#1567;')"><i class="fa fa-trash"></i> &#1581;&#1584;&#1601; &#1578;&#1589;&#1608;&#1740;&#1585;</button>{% endif %}</div></div><div class="col-md-6 form-group"><div class="image-upload-card"><label>{{ form.career_pic.label }}</label>{% if form.instance.career_pic %}<img class="image-preview" src="{{ form.instance.career_pic.url }}" alt="{{ form.career_pic.label }}">{% else %}<div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>{% endif %}{{ form.career_pic }}{{ form.career_pic.errors }}{% if form.instance.career_pic %}<button type="submit" name="remove_image" value="career_pic" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('&#1570;&#1740;&#1575; &#1575;&#1586; &#1581;&#1584;&#1601; &#1575;&#1740;&#1606; &#1578;&#1589;&#1608;&#1740;&#1585; &#1605;&#1591;&#1605;&#1574;&#1606; &#1607;&#1587;&#1578;&#1740;&#1583;&#1567;')"><i class="fa fa-trash"></i> &#1581;&#1584;&#1601; &#1578;&#1589;&#1608;&#1740;&#1585;</button>{% endif %}</div></div></div></div>
-  </div>
-  <div class="mb-4"><button type="submit" class="btn btn-success btn-lg"><i class="fa fa-save"></i> ذخیره تنظیمات</button></div>
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    <details class="settings-section" id="settings-identity">
+        <summary><i class="fa fa-globe ml-1"></i> هویت و سئوی سایت</summary>
+        <div class="settings-body">
+            <div class="row">
+                <div class="col-md-6 form-group">
+                    {{ form.site_title.label_tag }}
+                    {{ form.site_title }}
+                    {{ form.site_title.errors }}
+                </div>
+                <div class="col-md-6 form-group">
+                    <div class="image-upload-card">
+                        {{ form.website_logo.label_tag }}
+                        {% if form.instance.website_logo %}
+                            <img class="image-preview image-preview--contain" src="{{ form.instance.website_logo.url }}" alt="{{ form.website_logo.label }}">
+                        {% else %}
+                            <div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>
+                        {% endif %}
+                        {{ form.website_logo }}
+                        {{ form.website_logo.errors }}
+                        {% if form.instance.website_logo %}
+                            <button type="submit" name="remove_image" value="website_logo" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('آیا از حذف این تصویر مطمئن هستید؟')">
+                                <i class="fa fa-trash"></i> حذف تصویر
+                            </button>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="col-md-8 form-group">
+                    {{ form.site_descr.label_tag }}
+                    {{ form.site_descr }}
+                    {{ form.site_descr.errors }}
+                </div>
+                <div class="col-md-2 form-group">
+                    <div class="image-upload-card">
+                        {{ form.website_favicon.label_tag }}
+                        {% if form.instance.website_favicon %}
+                            <img class="image-preview image-preview--contain" src="{{ form.instance.website_favicon.url }}" alt="{{ form.website_favicon.label }}">
+                        {% else %}
+                            <div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>
+                        {% endif %}
+                        {{ form.website_favicon }}
+                        {{ form.website_favicon.errors }}
+                        {% if form.instance.website_favicon %}
+                            <button type="submit" name="remove_image" value="website_favicon" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('آیا از حذف این تصویر مطمئن هستید؟')">
+                                <i class="fa fa-trash"></i> حذف تصویر
+                            </button>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="col-md-2 form-group">
+                    <div class="image-upload-card">
+                        {{ form.website_loading_pic.label_tag }}
+                        {% if form.instance.website_loading_pic %}
+                            <img class="image-preview" src="{{ form.instance.website_loading_pic.url }}" alt="{{ form.website_loading_pic.label }}">
+                        {% else %}
+                            <div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>
+                        {% endif %}
+                        {{ form.website_loading_pic }}
+                        {{ form.website_loading_pic.errors }}
+                        {% if form.instance.website_loading_pic %}
+                            <button type="submit" name="remove_image" value="website_loading_pic" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('آیا از حذف این تصویر مطمئن هستید؟')">
+                                <i class="fa fa-trash"></i> حذف تصویر
+                            </button>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </details>
+    <details class="settings-section" id="settings-home">
+        <summary><i class="fa fa-home ml-1"></i> صفحه اصلی</summary>
+        <div class="settings-body">
+            <div class="row">
+                <div class="col-md-6 form-group">
+                    {{ form.hero_title.label_tag }}
+                    {{ form.hero_title }}
+                    {{ form.hero_title.errors }}
+                </div>
+                <div class="col-md-6 form-group">
+                    {{ form.hero_subject.label_tag }}
+                    {{ form.hero_subject }}
+                    {{ form.hero_subject.errors }}
+                </div>
+                <div class="col-md-8 form-group">
+                    {{ form.hero_descr.label_tag }}
+                    {{ form.hero_descr }}
+                    {{ form.hero_descr.errors }}
+                </div>
+                <div class="col-md-4 form-group">
+                    <div class="image-upload-card">
+                        {{ form.hero_pic.label_tag }}
+                        {% if form.instance.hero_pic %}
+                            <img class="image-preview" src="{{ form.instance.hero_pic.url }}" alt="{{ form.hero_pic.label }}">
+                        {% else %}
+                            <div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>
+                        {% endif %}
+                        {{ form.hero_pic }}
+                        {{ form.hero_pic.errors }}
+                        {% if form.instance.hero_pic %}
+                            <button type="submit" name="remove_image" value="hero_pic" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('آیا از حذف این تصویر مطمئن هستید؟')">
+                                <i class="fa fa-trash"></i> حذف تصویر
+                            </button>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="col-md-6 form-group">
+                    {{ form.video_intro_title.label_tag }}
+                    {{ form.video_intro_title }}
+                    {{ form.video_intro_title.errors }}
+                </div>
+                <div class="col-md-6 form-group">
+                    {{ form.video_intro_link.label_tag }}
+                    {{ form.video_intro_link }}
+                    {{ form.video_intro_link.errors }}
+                </div>
+                <div class="col-md-12 form-group">
+                    {{ form.video_intro_body.label_tag }}
+                    {{ form.video_intro_body }}
+                    {{ form.video_intro_body.errors }}
+                </div>
+                <div class="col-md-6 form-group">
+                    {{ form.cta_title.label_tag }}
+                    {{ form.cta_title }}
+                    {{ form.cta_title.errors }}
+                </div>
+                <div class="col-md-6 form-group">
+                    {{ form.cta_body.label_tag }}
+                    {{ form.cta_body }}
+                    {{ form.cta_body.errors }}
+                </div>
+            </div>
+        </div>
+    </details>
+    <details class="settings-section" id="settings-growth">
+        <summary><i class="fa fa-chart-line ml-1"></i> مسیر رشد صفحه اصلی</summary>
+        <div class="settings-body">
+            <div class="row">
+                <div class="col-md-6 form-group">
+                    {{ form.home_case_kicker.label_tag }}
+                    {{ form.home_case_kicker }}
+                    {{ form.home_case_kicker.errors }}
+                </div>
+                <div class="col-md-6 form-group">
+                    {{ form.home_case_title.label_tag }}
+                    {{ form.home_case_title }}
+                    {{ form.home_case_title.errors }}
+                </div>
+                <div class="col-md-12 form-group">
+                    {{ form.home_case_body.label_tag }}
+                    {{ form.home_case_body }}
+                    {{ form.home_case_body.errors }}
+                </div>
+                <div class="col-md-4 form-group">
+                    {{ form.home_case_item_one.label_tag }}
+                    {{ form.home_case_item_one }}
+                    {{ form.home_case_item_one.errors }}
+                </div>
+                <div class="col-md-4 form-group">
+                    {{ form.home_case_item_two.label_tag }}
+                    {{ form.home_case_item_two }}
+                    {{ form.home_case_item_two.errors }}
+                </div>
+                <div class="col-md-4 form-group">
+                    {{ form.home_case_item_three.label_tag }}
+                    {{ form.home_case_item_three }}
+                    {{ form.home_case_item_three.errors }}
+                </div>
+                <div class="col-md-6 form-group">
+                    {{ form.home_case_button_text.label_tag }}
+                    {{ form.home_case_button_text }}
+                    {{ form.home_case_button_text.errors }}
+                </div>
+                <div class="col-md-6 form-group">
+                    <div class="image-upload-card">
+                        {{ form.home_case_image.label_tag }}
+                        {% if form.instance.home_case_image %}
+                            <img class="image-preview" src="{{ form.instance.home_case_image.url }}" alt="{{ form.home_case_image.label }}">
+                        {% else %}
+                            <div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>
+                        {% endif %}
+                        {{ form.home_case_image }}
+                        {{ form.home_case_image.errors }}
+                        {% if form.instance.home_case_image %}
+                            <button type="submit" name="remove_image" value="home_case_image" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('آیا از حذف این تصویر مطمئن هستید؟')">
+                                <i class="fa fa-trash"></i> حذف تصویر
+                            </button>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </details>
+    <details class="settings-section" id="settings-colors">
+        <summary><i class="fa fa-paint-brush ml-1"></i> رنگ‌بندی صفحه عمومی سایت</summary>
+        <div class="settings-body">
+            <p class="text-muted">رنگ‌ها روی صفحات عمومی سایت اعمال می‌شوند.</p>
+            <div class="row">
+                <div class="col-md-4 form-group">
+                    {{ form.public_header_color.label_tag }}
+                    {{ form.public_header_color }}
+                    {{ form.public_header_color.errors }}
+                </div>
+                <div class="col-md-4 form-group">
+                    {{ form.public_primary_color.label_tag }}
+                    {{ form.public_primary_color }}
+                    {{ form.public_primary_color.errors }}
+                </div>
+                <div class="col-md-4 form-group">
+                    {{ form.public_accent_color.label_tag }}
+                    {{ form.public_accent_color }}
+                    {{ form.public_accent_color.errors }}
+                </div>
+                <div class="col-md-4 form-group">
+                    {{ form.public_background_color.label_tag }}
+                    {{ form.public_background_color }}
+                    {{ form.public_background_color.errors }}
+                </div>
+                <div class="col-md-4 form-group">
+                    {{ form.public_text_color.label_tag }}
+                    {{ form.public_text_color }}
+                    {{ form.public_text_color.errors }}
+                </div>
+            </div>
+        </div>
+    </details>
+    <details class="settings-section" id="settings-contact">
+        <summary><i class="fa fa-phone ml-1"></i> تماس و شبکه‌های اجتماعی</summary>
+        <div class="settings-body">
+            <div class="row">
+                <div class="col-md-4 form-group">
+                    {{ form.footer_phone.label_tag }}
+                    {{ form.footer_phone }}
+                    {{ form.footer_phone.errors }}
+                </div>
+                <div class="col-md-4 form-group">
+                    {{ form.footer_email.label_tag }}
+                    {{ form.footer_email }}
+                    {{ form.footer_email.errors }}
+                </div>
+                <div class="col-md-4 form-group">
+                    {{ form.working_hours.label_tag }}
+                    {{ form.working_hours }}
+                    {{ form.working_hours.errors }}
+                </div>
+                <div class="col-md-6 form-group">
+                    {{ form.footer_address.label_tag }}
+                    {{ form.footer_address }}
+                    {{ form.footer_address.errors }}
+                </div>
+                <div class="col-md-6 form-group">
+                    {{ form.footer_copyright.label_tag }}
+                    {{ form.footer_copyright }}
+                    {{ form.footer_copyright.errors }}
+                </div>
+                <div class="col-md-6 form-group">
+                    {{ form.instagram_link.label_tag }}
+                    {{ form.instagram_link }}
+                    {{ form.instagram_link.errors }}
+                </div>
+                <div class="col-md-6 form-group">
+                    {{ form.linkedin_link.label_tag }}
+                    {{ form.linkedin_link }}
+                    {{ form.linkedin_link.errors }}
+                </div>
+            </div>
+        </div>
+    </details>
+    <details class="settings-section" id="settings-agent">
+        <summary><i class="fa fa-robot ml-1"></i> تنظیمات ایجنت هوشمند X</summary>
+        <div class="settings-body">
+            <p class="text-muted">شناسه عددی حساب را یک بار وارد کنید. این اطلاعات برای استخراج توییت‌ها استفاده می‌شود.</p>
+            <div class="row">
+                <div class="col-md-6 form-group">
+                    {{ form.x_username.label_tag }}
+                    {{ form.x_username }}
+                    {{ form.x_username.errors }}
+                </div>
+                <div class="col-md-6 form-group">
+                    {{ form.x_user_id.label_tag }}
+                    {{ form.x_user_id }}
+                    {{ form.x_user_id.errors }}
+                </div>
+                <div class="col-md-6 form-group">
+                    {{ form.initial_fetch_count.label_tag }}
+                    {{ form.initial_fetch_count }}
+                    {{ form.initial_fetch_count.errors }}
+                </div>
+            </div>
+        </div>
+    </details>
+    <details class="settings-section" id="settings-images">
+        <summary><i class="fa fa-image ml-1"></i> تصاویر صفحات</summary>
+        <div class="settings-body">
+            <div class="row">
+                <div class="col-md-4 form-group">
+                    <div class="image-upload-card">
+                        {{ form.about_us_pic.label_tag }}
+                        {% if form.instance.about_us_pic %}
+                            <img class="image-preview" src="{{ form.instance.about_us_pic.url }}" alt="{{ form.about_us_pic.label }}">
+                        {% else %}
+                            <div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>
+                        {% endif %}
+                        {{ form.about_us_pic }}
+                        {{ form.about_us_pic.errors }}
+                        {% if form.instance.about_us_pic %}
+                            <button type="submit" name="remove_image" value="about_us_pic" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('آیا از حذف این تصویر مطمئن هستید؟')">
+                                <i class="fa fa-trash"></i> حذف تصویر
+                            </button>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="col-md-4 form-group">
+                    <div class="image-upload-card">
+                        {{ form.services_pic.label_tag }}
+                        {% if form.instance.services_pic %}
+                            <img class="image-preview" src="{{ form.instance.services_pic.url }}" alt="{{ form.services_pic.label }}">
+                        {% else %}
+                            <div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>
+                        {% endif %}
+                        {{ form.services_pic }}
+                        {{ form.services_pic.errors }}
+                        {% if form.instance.services_pic %}
+                            <button type="submit" name="remove_image" value="services_pic" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('آیا از حذف این تصویر مطمئن هستید؟')">
+                                <i class="fa fa-trash"></i> حذف تصویر
+                            </button>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="col-md-4 form-group">
+                    <div class="image-upload-card">
+                        {{ form.blog_pic.label_tag }}
+                        {% if form.instance.blog_pic %}
+                            <img class="image-preview" src="{{ form.instance.blog_pic.url }}" alt="{{ form.blog_pic.label }}">
+                        {% else %}
+                            <div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>
+                        {% endif %}
+                        {{ form.blog_pic }}
+                        {{ form.blog_pic.errors }}
+                        {% if form.instance.blog_pic %}
+                            <button type="submit" name="remove_image" value="blog_pic" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('آیا از حذف این تصویر مطمئن هستید؟')">
+                                <i class="fa fa-trash"></i> حذف تصویر
+                            </button>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="col-md-4 form-group">
+                    <div class="image-upload-card">
+                        {{ form.contact_us_pic.label_tag }}
+                        {% if form.instance.contact_us_pic %}
+                            <img class="image-preview" src="{{ form.instance.contact_us_pic.url }}" alt="{{ form.contact_us_pic.label }}">
+                        {% else %}
+                            <div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>
+                        {% endif %}
+                        {{ form.contact_us_pic }}
+                        {{ form.contact_us_pic.errors }}
+                        {% if form.instance.contact_us_pic %}
+                            <button type="submit" name="remove_image" value="contact_us_pic" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('آیا از حذف این تصویر مطمئن هستید؟')">
+                                <i class="fa fa-trash"></i> حذف تصویر
+                            </button>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="col-md-4 form-group">
+                    <div class="image-upload-card">
+                        {{ form.career_pic.label_tag }}
+                        {% if form.instance.career_pic %}
+                            <img class="image-preview" src="{{ form.instance.career_pic.url }}" alt="{{ form.career_pic.label }}">
+                        {% else %}
+                            <div class="image-placeholder"><i class="fa fa-image fa-2x"></i></div>
+                        {% endif %}
+                        {{ form.career_pic }}
+                        {{ form.career_pic.errors }}
+                        {% if form.instance.career_pic %}
+                            <button type="submit" name="remove_image" value="career_pic" class="btn btn-outline-danger btn-sm mt-2" formnovalidate onclick="return confirm('آیا از حذف این تصویر مطمئن هستید؟')">
+                                <i class="fa fa-trash"></i> حذف تصویر
+                            </button>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </details>
+    <div class="mb-4">
+        <button type="submit" class="btn btn-success btn-lg"><i class="fa fa-save"></i> ذخیره تنظیمات</button>
+    </div>
 </form>
+<script>
+document.querySelectorAll('.settings-section').forEach(function (section) {
+    if (section.querySelector('.errorlist')) section.open = true;
+});
+</script>
 {% endblock %}

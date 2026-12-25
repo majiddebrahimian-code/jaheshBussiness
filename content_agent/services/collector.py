@@ -24,18 +24,36 @@ class Collector:
             raise ValueError("Source account has no external ID.")
 
         response = self.client.get_user_tweets(account.external_id)
-        tweets = response.get("result", [])
+        raw_tweets = response.get("result") or []
+        valid_tweets = []
+
+        for tweet in raw_tweets:
+            if not isinstance(tweet, dict):
+                continue
+
+            if not all(
+                tweet.get(field)
+                for field in ("id_str", "created_at", "full_text")
+            ):
+                continue
+
+            try:
+                published_at = parsedate_to_datetime(tweet["created_at"])
+            except (TypeError, ValueError, OverflowError):
+                continue
+
+            if published_at is None:
+                continue
+
+            valid_tweets.append((tweet, published_at))
 
         # مرتب‌سازی از جدیدترین توییت به قدیمی‌ترین
-        tweets = sorted(
-            tweets,
-            key=lambda tweet: parsedate_to_datetime(
-                tweet["created_at"]
-            ),
-            reverse=True,
-        )
+        valid_tweets.sort(key=lambda item: item[1], reverse=True)
 
-        tweets = tweets[:account.initial_fetch_count]
+        tweets = [
+            tweet
+            for tweet, _ in valid_tweets[:account.initial_fetch_count]
+        ]
 
         created_count = 0
 
@@ -67,7 +85,8 @@ class Collector:
                     created_count += 1
 
         return {
-            "received": len(response.get("result", [])),
+            "received": len(raw_tweets),
+            "invalid": len(raw_tweets) - len(valid_tweets),
             "selected": len(tweets),
             "created": created_count,
         }

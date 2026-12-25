@@ -109,6 +109,24 @@ class SiteSettingForm(forms.ModelForm):
     )
 
 
+    x_user_id = forms.RegexField(
+        regex=r"^[0-9]+$",
+        label="شناسه عددی حساب X",
+        max_length=100,
+        required=False,
+        error_messages={
+            "invalid": "شناسه حساب X باید فقط شامل اعداد باشد.",
+        },
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "placeholder": "مثال: 17919972",
+                "dir": "ltr",
+                "inputmode": "numeric",
+            }
+        ),
+    )
+
     class Meta:
         model = SiteSetting
         fields = [

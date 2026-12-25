@@ -1,6 +1,6 @@
 import csv
 from django.db import transaction
-from content_agent.models import SourceAccount
+from content_agent.models import SourceAccount, SourcePost
 # جدید
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
@@ -280,23 +280,38 @@ SITE_SETTING_IMAGE_FIELDS = {
 }
 
 
-def _sync_content_agent_account(username, fetch_count):
-    """Keep the selected X account synchronized with the singleton site settings."""
-    username = username.strip()
+def _sync_content_agent_account(username, external_id, fetch_count):
+    """Synchronize the single configured X account without discarding history."""
+    username = (username or "").strip().lstrip("@")
+    external_id = (external_id or "").strip()
     if not username:
         SourceAccount.objects.filter(is_active=True).update(is_active=False)
         return None
 
     account = SourceAccount.objects.filter(username__iexact=username).first()
-    if account is None:
-        account = SourceAccount(username=username)
+    id_account = (
+        SourceAccount.objects.filter(external_id=external_id).first()
+        if external_id else None
+    )
+
+    if account and id_account and account.pk != id_account.pk:
+        raise ValueError("این شناسه X قبلاً برای نام کاربری دیگری ثبت شده است.")
+
+    if account and account.external_id and external_id and account.external_id != external_id:
+        if SourcePost.objects.filter(account=account).exists():
+            raise ValueError("شناسه حساب دارای توییت‌های ثبت‌شده قابل تغییر نیست.")
+        account.external_id = external_id
+    elif account is None:
+        account = id_account or SourceAccount()
+        account.username = username
+
+    if external_id:
+        account.external_id = external_id
 
     account.initial_fetch_count = fetch_count
-    # A previously verified account can be reactivated immediately.
-    account.is_active = bool(account.external_id)
+    account.is_active = bool(external_id and account.external_id)
     account.save()
 
-    # Jahesh currently has one configured X account.
     SourceAccount.objects.filter(is_active=True).exclude(pk=account.pk).update(
         is_active=False
     )
@@ -330,28 +345,42 @@ def site_setting(request):
         before = snapshot(setting) if setting else {}
         form = SiteSettingForm(request.POST, request.FILES, instance=setting)
         if form.is_valid():
-            with transaction.atomic():
-                setting = form.save(commit=False)
-                setting.x_username = (setting.x_username or "").strip()
-                setting.save()
-                form.save_m2m()
-                fetch_count = form.cleaned_data.get("initial_fetch_count")
-                if fetch_count is None:
-                    fetch_count = 10
-                _sync_content_agent_account(setting.x_username, fetch_count)
+            username = (form.cleaned_data.get("x_username") or "").strip().lstrip("@")
+            external_id = (form.cleaned_data.get("x_user_id") or "").strip()
+            account = SourceAccount.objects.filter(username__iexact=username).first() if username else None
+            id_account = SourceAccount.objects.filter(external_id=external_id).first() if external_id else None
+            if account and id_account and account.pk != id_account.pk:
+                form.add_error("x_user_id", "این شناسه X قبلاً برای نام کاربری دیگری ثبت شده است.")
+            elif account and account.external_id and external_id and account.external_id != external_id and SourcePost.objects.filter(account=account).exists():
+                form.add_error("x_user_id", "شناسه حساب دارای توییت‌های ثبت‌شده قابل تغییر نیست.")
+            else:
+                with transaction.atomic():
+                    setting = form.save(commit=False)
+                    setting.x_username = (setting.x_username or "").strip()
+                    setting.save()
+                    form.save_m2m()
+                    fetch_count = form.cleaned_data.get("initial_fetch_count")
+                    if fetch_count is None:
+                        fetch_count = 10
+                    _sync_content_agent_account(
+                        setting.x_username,
+                        form.cleaned_data.get("x_user_id"),
+                        fetch_count,
+                    )
 
-                action = "website.settings.created" if not before else "website.settings.updated"
-                changes = {"after": snapshot(setting)} if not before else changed_fields(before, snapshot(setting))
-                log_action(request, action, setting, changes)
+                    action = "website.settings.created" if not before else "website.settings.updated"
+                    changes = {"after": snapshot(setting)} if not before else changed_fields(before, snapshot(setting))
+                    log_action(request, action, setting, changes)
 
-            messages.success(request, "تنظیمات سایت با موفقیت ذخیره شد.")
-            return redirect("dashboard:site_setting")
+                messages.success(request, "تنظیمات سایت با موفقیت ذخیره شد.")
+                return redirect("dashboard:site_setting")
     else:
         form = SiteSettingForm(instance=setting)
         if setting and setting.x_username:
             account = SourceAccount.objects.filter(username__iexact=setting.x_username.strip()).first()
             if account:
                 form.initial["initial_fetch_count"] = account.initial_fetch_count
+                form.initial["x_user_id"] = account.external_id or ""
 
     return render(request, "dashboard/website/site_setting.html", {"form": form})
 

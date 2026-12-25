@@ -47,6 +47,13 @@ class OneAPIClient:
             "user/tweets/",
             {"id": user_id},
         )
+    def get_user_tweets_by_username(self, username):
+        username = username.strip().lstrip("@")
+
+        return self._get(
+            "user/tweets/",
+            {"username": username},
+        )
 
     def get_tweet(self, tweet_id):
         return self._get(
