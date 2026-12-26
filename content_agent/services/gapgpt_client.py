@@ -51,6 +51,7 @@ class GapGPTClient:
         response_format=None,
         tool_choice=None,
         max_tokens=None,
+        web_search_options=None,
     ):
         params = {
             "model": model or self.get_model(agent_type),
@@ -69,4 +70,24 @@ class GapGPTClient:
         if max_tokens is not None:
             params["max_tokens"] = max_tokens
 
+        if web_search_options is not None:
+            params["web_search_options"] = web_search_options
+
         return self.client.chat.completions.create(**params)
+    
+    def research_with_web_search(
+        self,
+        instructions: str,
+        input_text: str,
+        max_output_tokens: int = 1500,
+    ):
+        return self.client.responses.create(
+            model=self.get_model("researcher"),
+            instructions=instructions,
+            input=input_text,
+            tools=[
+                {"type": "web_search"}
+            ],
+            tool_choice="required",
+            max_output_tokens=max_output_tokens,
+        )
