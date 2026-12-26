@@ -56,8 +56,9 @@ class ContentAnalyzer:
         requires an additional review.
         """
 
-        if result["decision"] != "REJECT":
-            return False
+        # Every accepted post must be reviewed.
+        if result["decision"] == "RESEARCH":
+            return True
 
         return (
             result.get("is_relevant") is True
