@@ -1,254 +1,75 @@
 Jahesh Business Content Agent — Project Context
 
-Last updated: 2026-12-26
-Status: Collector, Content Analyzer, persisted analysis, Collector integration
-and conditional Reviewer implemented and committed. Django system check
-passed; user confirmed three Collector integration tests passed.
-Next: Phase 4 Researcher design and implementation. Documentation update
-and remote push were not confirmed.
+Last updated: 2026-12-27 (Tehran local time) Status: Phases 0–3 complete. Phase 4 Researcher and Orchestrator implemented and manually verified in parts; full end-to-end research run with a new eligible post and focused automated tests remain pending. Next: Add mocked Reviewer/Orchestrator tests and bounded research retries, then test the full pipeline.
 
 Purpose
 
-Build an educational, practical Agentic AI content pipeline inside the
-existing Django Jahesh Business website. Preserve the existing website
-and blog. Single business and one X account at a time. Posts are
-converted into Persian business-coaching articles, reviewed, and saved
-as drafts for human approval. No automatic publication.
+Build an educational, practical Agentic AI content pipeline inside the existing Django Jahesh Business website. Preserve the existing website and blog. Single business and one X account at a time. Posts are converted into Persian business-coaching articles, reviewed, and saved as drafts for human approval. No automatic publication.
 
 Working style
 
-Work one step at a time. Explain why each component exists, use actual
-Agentic AI patterns rather than labels, test before committing, and do
-not assume completion without confirmation. Prefer direct Python/Django
-initially; introduce frameworks only if justified. Use existing code and
-models before proposing replacements. When chat context runs out, read
-this file and inspect the repository before continuing.
+Work one step at a time. Explain why each component exists, use actual Agentic AI patterns rather than labels, test before committing, and do not assume completion without confirmation. Prefer direct Python/Django initially; introduce frameworks only if justified. Use existing code and models before proposing replacements. When chat context runs out, read this file and inspect the repository before continuing.
 
 Current repository and environment
 
 -   Windows PowerShell, project root E:.
--   Docker Compose service: web. Local Django uses SQLite; production
-    uses MySQL.
--   Commands: docker compose exec web python manage.py check; docker
-    compose exec web python manage.py test content_agent; docker compose
-    exec web python manage.py showmigrations content_agent.
--   Existing Django blog Post model is the article destination; do not
-    duplicate it.
--   Do not put credentials, tokens, database passwords or API keys in
-    this file or Git. Use ignored .env. Production secrets previously
-    exposed must be rotated if not already done.
+-   Docker Compose service: web. Local Django uses SQLite; production uses MySQL.
+-   Commands: docker compose exec web python manage.py check; docker compose exec web python manage.py test content_agent; docker compose exec web python manage.py showmigrations content_agent.
+-   Existing Django blog Post model is the article destination; do not duplicate it.
+-   Do not put credentials, tokens, database passwords or API keys in this file or Git. Use ignored .env. Production secrets previously exposed must be rotated if not already done.
 
 Completed phases
 
-Phase 0 — environment, Docker, migrations, dependencies, baseline
-commit. Phase 1 — content_agent Django app, database architecture,
-service modules and tests foundation. All migrations through 0007
-applied. Phase 2 — X account configuration in existing site settings
-dashboard; One-API integration; manual username and numeric X user ID;
-single active SourceAccount; changing account deactivates previous
-account; manual ID avoids unreliable username resolution endpoint. Phase
-3 — Collector completed, tested with real OpenAI X account and committed
-by user.
+Phase 0 — environment, Docker, migrations, dependencies, baseline commit. Phase 1 — content_agent Django app, database architecture, service modules and tests foundation. All migrations through 0007 applied. Phase 2 — X account configuration in existing site settings dashboard; One-API integration; manual username and numeric X user ID; single active SourceAccount; changing account deactivates previous account; manual ID avoids unreliable username resolution endpoint. Phase 3 — Collector completed, tested with real OpenAI X account and committed by user.
 
 Current models
 
-SourceAccount: username, external_id (numeric X ID stored as text),
-is_active, initial_fetch_count, timestamps. SourcePost: account, unique
-external_id, content, url, published_at, collected_at, raw_data.
-ContentAnalysis: one-to-one SourcePost; decision (RESEARCH/REJECT),
-processing status (PENDING/PROCESSING/COMPLETED/FAILED), topic,
-content_value, reason, raw_result, error_message and analyzed_at.
-Migration: 0009_contentanalysis.py. Inspect models for exact defaults.
-ContentJob: one-to-one source_post and optional one-to-one blog.Post,
-status, current_stage, errors and timestamps. ContentJobRevision: job,
-stage, iteration, output_data, feedback, created_at. ResearchSource:
-job, title, URL, publisher, verification status, accessed_at, notes,
-created_at. InternalLinkSuggestion: job, from_post, to_post,
-anchor_text, rationale, status, reviewed_by, reviewed_at.
-ArticleRevision: post, version, revision_type, snapshot, change_summary,
-created_by, created_at. GeneratedAsset: one-to-one job, image, prompt,
-metadata, status, created_at; one banner per job. NotificationLog: job,
-type, channel, status, recipient, subject, message, errors and
-timestamps. Review actual models and migrations before assuming field
-names or constraints.
+SourceAccount: username, external_id (numeric X ID stored as text), is_active, initial_fetch_count, timestamps. SourcePost: account, unique external_id, content, url, published_at, collected_at, raw_data. ContentAnalysis: one-to-one SourcePost; decision (RESEARCH/REJECT), processing status (PENDING/PROCESSING/COMPLETED/FAILED), topic, content_value, reason, raw_result, error_message and analyzed_at. Migration: 0009_contentanalysis.py. Inspect models for exact defaults. ContentJob: one-to-one source_post and optional one-to-one blog.Post, status, current_stage, errors and timestamps. ContentJobRevision: job, stage, iteration, output_data, feedback, created_at. ResearchSource: job, title, URL, publisher, verification status, accessed_at, notes, created_at. InternalLinkSuggestion: job, from_post, to_post, anchor_text, rationale, status, reviewed_by, reviewed_at. ArticleRevision: post, version, revision_type, snapshot, change_summary, created_by, created_at. GeneratedAsset: one-to-one job, image, prompt, metadata, status, created_at; one banner per job. NotificationLog: job, type, channel, status, recipient, subject, message, errors and timestamps. Review actual models and migrations before assuming field names or constraints.
 
 Existing services
 
-content_agent/services/one_api_client.py: requests-based OneAPIClient;
-get_user_tweets(user_id), get_tweet(tweet_id).
-content_agent/services/collector.py: active account and external ID
-required; fetches API result, skips malformed items, sorts valid tweets
-newest first, limits to initial_fetch_count, deduplicates SourcePost,
-and invokes ContentAnalyzer. Returns received/invalid/selected/created
-plus analyzed/skipped/failed. Collector tests exist under content_agent/tests/test_collector.py. Run tests
-before and after changes.
-content_agent/services/content_analyzer.py: analyzes X post text using
-OneAPIClient and prompts/analyzer.txt. Persists results in ContentAnalysis.
-Skips completed analyses by default, supports explicit force reanalysis,
-and conditionally calls prompts/reviewer.txt for ambiguous rejections.
-Raw result retains initial/final results and whether review occurred.
-Analyzer and Reviewer are sequential model calls with different prompts;
-this is a single-pass conditional reflection, not an iterative loop.
-RESEARCH creates/uses a ContentJob; verify existing legacy jobs before
-removing or changing them. Reviewer topic quality needs validation:
-one manual test returned the placeholder text 'Persian topic'.
-Other service placeholders: researcher.py,
-writer.py, reviewer.py, seo.py, llmo.py, banner_maker.py,
-final_assessment.py, publisher.py.
+content_agent/services/one_api_client.py: requests-based OneAPIClient; get_user_tweets(user_id), get_tweet(tweet_id). content_agent/services/collector.py: active account and external ID required; fetches API result, skips malformed items, sorts valid tweets newest first, limits to initial_fetch_count, deduplicates SourcePost, and invokes ContentAnalyzer. Returns received/invalid/selected/created plus analyzed/skipped/failed. Collector tests exist under content_agent/tests/test_collector.py. Run tests before and after changes. content_agent/services/content_analyzer.py: analyzes X post text using OneAPIClient and prompts/analyzer.txt. Persists results in ContentAnalysis. Skips completed analyses by default, supports explicit force reanalysis, and calls prompts/reviewer.txt for all initial RESEARCH decisions and selected ambiguous REJECT decisions. Raw result retains initial/final results and whether review occurred. Analyzer and Reviewer are sequential model calls with different prompts; this is a single-pass conditional reflection, not an iterative loop. RESEARCH creates/uses a ContentJob; verify existing legacy jobs before removing or changing them. Reviewer topic quality needs validation: one manual test returned the placeholder text ‘Persian topic’. Researcher and Orchestrator are now implemented (see latest session below). Other service placeholders: writer.py, reviewer.py, seo.py, llmo.py, banner_maker.py, final_assessment.py, publisher.py.
 
 Real verification of Phase 3
 
-OpenAI account ID 783214. First real run: received 21, invalid 3,
-selected 5, created 5. Second run: received 21, invalid 3, selected 5,
-created 0. User confirmed latest Collector commit completed. One-API
-user-tweets by username returned 400; numeric ID works. Profile endpoint
-by username returned 402 in tests. No need to retry username-to-ID
-automation for current single-owner workflow. Verify current provider
-behavior if revisiting.
+OpenAI account ID 783214. First real run: received 21, invalid 3, selected 5, created 5. Second run: received 21, invalid 3, selected 5, created 0. User confirmed latest Collector commit completed. One-API user-tweets by username returned 400; numeric ID works. Profile endpoint by username returned 402 in tests. No need to retry username-to-ID automation for current single-owner workflow. Verify current provider behavior if revisiting.
 
 Agentic AI design direction
 
-Build a real agentic workflow, not merely named functions: - Research:
-model-driven tool calling for search and source retrieval; verify and
-persist sources. Do not invent references. - Writing: structured output,
-Persian business-coaching audience, preserve meaning of source tweet. -
-Reflection: separate critique, feedback and revision loop with bounded
-retries and stored iterations. - SEO: title, description, focus keyword,
-headings, metadata, internal links. - LLMO: direct answer, structured
-facts, FAQ and cited sources where appropriate. - Banner: one banner per
-article, manager can replace. - Final assessment: validate quality and
-required fields before draft creation. - Human-in-the-loop: manager
-reviews and edits, then explicitly publishes. - Orchestration: start
-simple; distinguish actual agent reasoning from deterministic tools and
-services. No framework mandated yet. Potential model/API provider for
-text and search has not been finalized. Do not assume OpenAI credentials
-or search access are configured. Select and test a provider before
-implementing real research. Keep model access behind a service boundary
-and use environment variables.
+Build a real agentic workflow, not merely named functions: - Research: model-driven tool calling for search and source retrieval; verify and persist sources. Do not invent references. - Writing: structured output, Persian business-coaching audience, preserve meaning of source tweet. - Reflection: separate critique, feedback and revision loop with bounded retries and stored iterations. - SEO: title, description, focus keyword, headings, metadata, internal links. - LLMO: direct answer, structured facts, FAQ and cited sources where appropriate. - Banner: one banner per article, manager can replace. - Final assessment: validate quality and required fields before draft creation. - Human-in-the-loop: manager reviews and edits, then explicitly publishes. - Orchestration: start simple; distinguish actual agent reasoning from deterministic tools and services. No framework mandated yet. GapGPT is configured for model access; Responses API web search was manually verified. Keep credentials in .env. Keep model access behind a service boundary and use environment variables.
 
 Remaining roadmap
 
-Phase 4: Researcher (current next phase). Article generation follows after
-research works. Phase 5:
-reflection and revision. Phase 6: SEO. Phase 7: intelligent internal
-linking. Phase 8: LLMO. Phase 9: banner generation. Phase 10: final
-assessment. Phase 11: draft creation and versioning. Phase 12: manager
-approval and publication. Phase 13: scheduled automatic execution. Phase
-14: tests, deployment and operational checks. Phase numbering is by
-roadmap; actual workload differs per phase.
+Phase 4: research and article generation (current phase; research implemented, writing pending). Phase 5: reflection and revision. Phase 6: SEO. Phase 7: intelligent internal linking. Phase 8: LLMO. Phase 9: banner generation. Phase 10: final assessment. Phase 11: draft creation and versioning. Phase 12: manager approval and publication. Phase 13: scheduled automatic execution. Phase 14: tests, deployment and operational checks. Phase numbering is by roadmap; actual workload differs per phase.
 
-Next action
+Current next action
 
-Start Phase 4 with a small design for Researcher and model/tool
-interface. First inspect researcher.py, current settings/dependencies
-and available provider configuration. Decide how web search and page
-retrieval work, define structured research result and failure behavior,
-then implement and test one tool-calling loop. Keep article generation
-separate until research works. Do not mark Phase 4 complete yet.
+Continue Phase 4: add focused mocked tests for Reviewer and Orchestrator, implement bounded retries, and verify a new eligible post through the full pipeline before starting Writer.
 
 Handoff rule
 
-At the end of each work session update this file with: completed work,
-exact current blocker, test results, commit hash/message if available,
-and one next action. Never claim a commit or deployment that has not
-been confirmed. Keep the latest status at the top.
+At the end of each work session update this file with: completed work, exact current blocker, test results, commit hash/message if available, and one next action. Never claim a commit or deployment that has not been confirmed. Keep the latest status at the top.
 
 Session update — 2026-12-25, end of session
 
 User requested stopping here and continuing tomorrow.
 
-Completed today: - Phase 3 was committed by user after Collector fix and
-duplicate tests. - Collector was hardened to skip None and malformed
-tweets and report invalid count. - Real One-API test on OpenAI: received
-21, invalid 3, selected 5, created 5; repeat created 0. - Real account
-of Jahesh Business owner identified: username Maedeh_raheb
-(case-insensitive), X user ID 1577801201709637632, extracted manually
-using a known tweet ID 2135286457484837171 via One-API tweet endpoint.
-Never store API token. - Dashboard configured for this real account with
-initial_fetch_count=5. - Collector ran successfully: received 100,
-invalid 0, selected 5, created 5. Five SourcePost and corresponding jobs
-expected; actual run reported 5 created. No article generated. -
-Inspected raw_data keys for all five selected tweets. They include
-entities, is_quote_status, conversation_id_str; one includes
-extended_entities and possibly_sensitive; replies include
-in_reply_to_status_id_str, in_reply_to_user_id_str,
-in_reply_to_screen_name. - Five sample tweets: reply about
-citizenship/economy/environment (1867064322154733820); finding something
-intentionally lost (1860553743541915661); indecision with t.co link and
-media fields (1857407561412084101); reply about certainty in speech
-(1857041046380724402); mind avoiding painful truth
-(1856730136181146062). - These are examples, not evidence that every
-tweet is unsuitable. The account mixes personal, social, reflective and
-potentially business-relevant content. - Design decision proposed for
-Phase 4: add Content Analyzer before Researcher. This is not
-implemented. It should classify topic, relevance to business coaching,
-sufficiency of evidence, need for media/link/conversation context, and
-route to research, skip, or human review. Do not invent intent or turn
-every post into an article. - Existing ContentJob stage choices do not
-yet include ANALYZING; adding a stage would require model/migration
-changes if chosen. Alternatively use existing stages initially, but
-explicitly decide before coding. - Tool calling, structured outputs,
-reflection, routing and human approval should be implemented as real
-patterns. Provider/search configuration is still undecided.
+Completed today: - Phase 3 was committed by user after Collector fix and duplicate tests. - Collector was hardened to skip None and malformed tweets and report invalid count. - Real One-API test on OpenAI: received 21, invalid 3, selected 5, created 5; repeat created 0. - Real account of Jahesh Business owner identified: username Maedeh_raheb (case-insensitive), X user ID 1577801201709637632, extracted manually using a known tweet ID 2135286457484837171 via One-API tweet endpoint. Never store API token. - Dashboard configured for this real account with initial_fetch_count=5. - Collector ran successfully: received 100, invalid 0, selected 5, created 5. Five SourcePost and corresponding jobs expected; actual run reported 5 created. No article generated. - Inspected raw_data keys for all five selected tweets. They include entities, is_quote_status, conversation_id_str; one includes extended_entities and possibly_sensitive; replies include in_reply_to_status_id_str, in_reply_to_user_id_str, in_reply_to_screen_name. - Five sample tweets: reply about citizenship/economy/environment (1867064322154733820); finding something intentionally lost (1860553743541915661); indecision with t.co link and media fields (1857407561412084101); reply about certainty in speech (1857041046380724402); mind avoiding painful truth (1856730136181146062). - These are examples, not evidence that every tweet is unsuitable. The account mixes personal, social, reflective and potentially business-relevant content. - Design decision proposed for Phase 4: add Content Analyzer before Researcher. This is not implemented. It should classify topic, relevance to business coaching, sufficiency of evidence, need for media/link/conversation context, and route to research, skip, or human review. Do not invent intent or turn every post into an article. - Existing ContentJob stage choices do not yet include ANALYZING; adding a stage would require model/migration changes if chosen. Alternatively use existing stages initially, but explicitly decide before coding. - Tool calling, structured outputs, reflection, routing and human approval should be implemented as real patterns. Provider/search configuration is still undecided.
 
-Update 2026-12-26: Content Analyzer and conditional Reviewer are now
-implemented and integrated with Collector. The previous statements that
-Analyzer was not implemented and that the schema was still undecided
-are historical, not current. Media/conversation context handling and
-research remain open.
+Update 2026-12-26: Content Analyzer and conditional Reviewer are now implemented and integrated with Collector. The previous statements that Analyzer was not implemented and that the schema was still undecided are historical, not current. Media/conversation context handling and research remain open.
 
-Historical next action (superseded by 2026-12-26 update): implement and
-test Content Analyzer, then inspect Researcher and provider settings.
-
+Historical next action (superseded by 2026-12-26 update): implement and test Content Analyzer, then inspect Researcher and provider settings.
 
 Session update — 2026-12-26
 
-Implemented:
-- ContentAnalysis model and migration 0009 for persisted analysis.
-- ContentAnalyzer service and analyzer.txt prompt for RESEARCH/REJECT.
-- Structured analysis output: decision, is_relevant, topic, content_value,
-  reason, confidence and review_required where applicable.
-- Processing status, stored raw initial/final results, errors and analysis
-  timestamps. Completed analyses are skipped unless explicitly forced.
-- Conditional Reviewer prompt (reviewer.txt) for ambiguous REJECT results:
-  initial relevance flag, review_required, low/medium confidence, or
-  content_value 40–59. Confirm exact logic in service before modifying.
-- Collector integration: analyze selected posts and report analyzed,
-  skipped and failed counts. Explicitly forced reanalysis is available.
-- Reviewer is a single conditional second model call, not a repeated
-  reflection loop. It can change the initial decision.
+Implemented: - ContentAnalysis model and migration 0009 for persisted analysis. - ContentAnalyzer service and analyzer.txt prompt for RESEARCH/REJECT. - Structured analysis output: decision, is_relevant, topic, content_value, reason, confidence and review_required where applicable. - Processing status, stored raw initial/final results, errors and analysis timestamps. Completed analyses are skipped unless explicitly forced. - Conditional Reviewer prompt (reviewer.txt) for ambiguous REJECT results: initial relevance flag, review_required, low/medium confidence, or content_value 40–59. Confirm exact logic in service before modifying. - Collector integration: analyze selected posts and report analyzed, skipped and failed counts. Explicitly forced reanalysis is available. - Reviewer is a single conditional second model call, not a repeated reflection loop. It can change the initial decision.
 
-Manual verification:
-- Earlier real batch: 20 selected posts; 15 new and 5 already present.
-  Analysis persistence was verified by repeat run: 0 analyzed,
-  20 skipped, 0 failed. Later grouped result: 19 REJECT, 1 RESEARCH.
-  Model decisions can vary across fresh calls.
-- Forced analysis of post ID 12: REJECT, score 0, high confidence;
-  no review triggered. Direct Reviewer test on the same initial result
-  also returned REJECT, high confidence.
-- Post ID 24 (negotiation) had stored RESEARCH, score 75. A deliberately
-  incorrect REJECT/high-confidence/score-0 initial result was sent directly
-  to Reviewer without changing the database. Reviewer corrected it to
-  RESEARCH, relevant=true, score 65, high confidence.
-- Known Reviewer issue: the corrected result used 'Persian topic' instead
-  of an actual topic. Tighten prompts and validate output before relying
-  on it downstream.
-- Real Collector repeat on configured account with initial_fetch_count=20:
-  received 100, invalid 0, selected 20, created 0, analyzed 1,
-  skipped 19, failed 0. No new SourcePost was created. One post was
-  analyzed; determine whether it was previously pending/failed before
-  claiming all 20 were already completed. Do not claim zero model calls.
-- Django system check passed. Three Collector integration tests passed
-  after updating the tests to mock the analyzer model call. The tests cover
-  newest posts, duplicate avoidance and REJECT posts creating no jobs.
-- Content Analyzer and conditional Reviewer changes were committed by
-  the user (commit hash not provided). No research or article generation
-  has been implemented. Remote push was not confirmed.
+Manual verification: - Earlier real batch: 20 selected posts; 15 new and 5 already present. Analysis persistence was verified by repeat run: 0 analyzed, 20 skipped, 0 failed. Later grouped result: 19 REJECT, 1 RESEARCH. Model decisions can vary across fresh calls. - Forced analysis of post ID 12: REJECT, score 0, high confidence; no review triggered. Direct Reviewer test on the same initial result also returned REJECT, high confidence. - Post ID 24 (negotiation) had stored RESEARCH, score 75. A deliberately incorrect REJECT/high-confidence/score-0 initial result was sent directly to Reviewer without changing the database. Reviewer corrected it to RESEARCH, relevant=true, score 65, high confidence. - Known Reviewer issue: the corrected result used ‘Persian topic’ instead of an actual topic. Tighten prompts and validate output before relying on it downstream. - Real Collector repeat on configured account with initial_fetch_count=20: received 100, invalid 0, selected 20, created 0, analyzed 1, skipped 19, failed 0. No new SourcePost was created. One post was analyzed; its prior status was not established. Do not claim zero model calls. - Automated Django checks/tests and commit for this work are not yet confirmed. At that historical point, research and article generation had not yet been implemented.
 
-Next actions:
-1. Start Researcher: inspect existing placeholder, model/provider settings
-   and dependencies; design structured research output and tool-calling
-   behavior. Keep article writing separate until research works.
-2. Future test coverage: Reviewer correction, failure/retry behavior and
-   topic validation. Verify migration status before deployment.
-3. Record actual commit hash and remote push status when confirmed.
+Next actions: 1. Inspect analysis status counts and identify the one non-skipped post; verify why it was eligible for analysis and that the retry is expected. 2. Run manage.py check and the content_agent test suite in Docker. Fix any failures and add focused tests for persistence, duplicate skipping, Reviewer correction and failure/retry behavior as appropriate. 3. Historical: user confirmed commit of Analyzer/Reviewer and three Collector tests passing. 4. Researcher and Orchestrator subsequently implemented; see latest session below.
+
+Session update — 2026-12-27 (Tehran local time)
+
+Implemented since the previous context: - GapGPT Responses API web search was verified by a completed web_search_call with URL citations. Chat Completions web_search and web_search_options tests did not provide reliable search. - Researcher uses separate search and report generation calls. It requires completed search, extracts URL citations, generates structured Persian research, validates required fields, source IDs/URLs and references in findings/applications, and rejects malformed output. Search citations are provenance, not proof of claim accuracy. - Researcher persists a ContentJobRevision and selected ResearchSource records with pending verification status. Existing research revision is reused on repeated calls; no duplicate sources were created in the tested job. - ContentOrchestrator runs Collector then eligible pending research jobs, filters by completed RESEARCH analysis and collecting stage, and records errors. It uses current_stage, not stage. - Reviewer now runs on every initial RESEARCH decision and selected ambiguous REJECT decisions. Its prompt uses the same four scoring dimensions as Analyzer and rejects superficial business connections. - Post 27 was initially incorrectly accepted (score 65), then force-reanalyzed and correctly rejected (score 15). No Reviewer call was triggered on that particular run. Its old empty collecting job was deleted; source post and analysis remain. - Researcher was manually tested on post 24 (negotiation): revision 1, seven pending research sources. Re-running returned the same revision and did not add sources. - Final Orchestrator repeat: collection received 100, invalid 0, selected 20, created 0, analyzed 0, skipped 20, failed 0; research selected 0, completed 0, skipped 0, failed 0. No new eligible research job existed, so this run did not test a new research call. - Earlier Orchestrator attempt selected post 27 and failed because generated report omitted source_ids in practical_applications. Validation correctly rejected the report. The false-positive job was subsequently removed. - Commit of current Researcher/Orchestrator changes and documentation is not yet confirmed. Check git status and git log before assuming completion. Remote push not confirmed.
+
+Known gaps and tomorrow’s first tasks: 1. Add mocked automated tests for Reviewer routing and Orchestrator success/failure/duplicate behavior; run Django check and content_agent tests. 2. Add bounded retries for research failures. Current Orchestrator returns failed jobs to PENDING, allowing repeated API calls on subsequent runs. Also consider stale PROCESSING recovery and concurrency behavior. 3. Test the full pipeline on a new eligible post, including persistence and idempotency. Validate topic/reason quality and source ID-to-URL pairing. 4. Only then proceed to Writer (Phase 4 article generation). No article writing, SEO, banner, publication or scheduling has been implemented in this update. 5. Update this context with actual commit hash and confirmed tests. Do not store API credentials or secrets.
