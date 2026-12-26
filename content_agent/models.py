@@ -44,6 +44,74 @@ class SourcePost(models.Model):
     def __str__(self):
         return f"{self.account.username} - {self.external_id}"
 
+class ContentAnalysis(models.Model):
+    """AI analysis result for a source post."""
+
+    class Decision(models.TextChoices):
+        RESEARCH = "RESEARCH", "Research"
+        REJECT = "REJECT", "Reject"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        PROCESSING = "processing", "Processing"
+        COMPLETED = "completed", "Completed"
+        FAILED = "failed", "Failed"
+
+    source_post = models.OneToOneField(
+        SourcePost,
+        on_delete=models.CASCADE,
+        related_name="analysis",
+    )
+
+    decision = models.CharField(
+        max_length=20,
+        choices=Decision.choices,
+        blank=True,
+        default="",
+    )
+
+    topic = models.TextField(
+        blank=True,
+        default="",
+    )
+
+    content_value = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+    )
+
+    reason = models.TextField(
+        blank=True,
+        default="",
+    )
+
+    raw_result = models.JSONField(
+        default=dict,
+        blank=True,
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+    )
+
+    error_message = models.TextField(
+        blank=True,
+        default="",
+    )
+
+    analyzed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Post #{self.source_post_id} - {self.status}"
+
 class ContentJob(models.Model):
 
     class Status(models.TextChoices):

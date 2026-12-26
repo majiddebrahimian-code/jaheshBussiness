@@ -9,7 +9,7 @@ from content_agent.models import (
     ContentJob,
 )
 from content_agent.services.one_api_client import OneAPIClient
-
+from content_agent.services.content_analyzer import ContentAnalyzer
 
 class Collector:
 
@@ -26,7 +26,7 @@ class Collector:
         response = self.client.get_user_tweets(account.external_id)
         raw_tweets = response.get("result") or []
         valid_tweets = []
-
+        
         for tweet in raw_tweets:
             if not isinstance(tweet, dict):
                 continue
@@ -56,11 +56,14 @@ class Collector:
         ]
 
         created_count = 0
-
+        analyzed_count = 0
+        skipped_count = 0
+        failed_count = 0
         for tweet in tweets:
             tweet_id = str(tweet["id_str"])
 
             with transaction.atomic():
+
                 source_post, created = SourcePost.objects.get_or_create(
                     external_id=tweet_id,
                     defaults={
@@ -77,16 +80,30 @@ class Collector:
                     },
                 )
 
-                ContentJob.objects.get_or_create(
-                    source_post=source_post
-                )
 
                 if created:
                     created_count += 1
+            try:
+                analyzer = ContentAnalyzer()
+
+                analysis, processed = analyzer.analyze_post(
+                    source_post
+                )
+
+                if processed:
+                    analyzed_count += 1
+                else:
+                    skipped_count += 1
+
+            except Exception:
+                failed_count += 1
 
         return {
-            "received": len(raw_tweets),
-            "invalid": len(raw_tweets) - len(valid_tweets),
-            "selected": len(tweets),
-            "created": created_count,
-        }
+                "received": len(raw_tweets),
+                "invalid": len(raw_tweets) - len(valid_tweets),
+                "selected": len(tweets),
+                "created": created_count,
+                "analyzed": analyzed_count,
+                "skipped": skipped_count,
+                "failed": failed_count,
+          }
