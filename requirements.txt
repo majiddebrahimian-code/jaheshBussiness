@@ -12,3 +12,4 @@ webencodings==0.5.1
 PyMySQL
 whitenoise
 requests
+openai
