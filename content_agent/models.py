@@ -125,6 +125,7 @@ class ContentJob(models.Model):
     class Stage(models.TextChoices):
         COLLECTING = "collecting", "Collecting"
         RESEARCHING = "researching", "Researching"
+        VERIFYING_SOURCES = "verifying_sources", "Verifying Sources"
         WRITING = "writing", "Writing"
         REVIEWING = "reviewing", "Reviewing"
         SEO = "seo", "SEO"

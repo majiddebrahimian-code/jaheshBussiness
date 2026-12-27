@@ -387,7 +387,7 @@ class Researcher:
                 },
             )
 
-            job.current_stage = ContentJob.Stage.RESEARCHING
+            job.current_stage = ContentJob.Stage.VERIFYING_SOURCES
             job.error_message = ""
             job.save(
                 update_fields=[
