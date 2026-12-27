@@ -2,7 +2,7 @@ import json
 import ipaddress
 import socket
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import requests
 from django.db import transaction
@@ -22,6 +22,10 @@ class PermanentSourceError(SourceFetchError):
 
 class TemporarySourceError(SourceFetchError):
     """Retrieval failed and may succeed on a later attempt."""
+
+
+class EvidenceVerificationError(TemporarySourceError):
+    """The verifier returned evidence that could not be validated locally."""
 
 
 class _PageTextParser(HTMLParser):
@@ -68,6 +72,18 @@ class SourceVerifier:
 
     def __init__(self, client=None):
         self.client = client or GapGPTClient()
+
+    @staticmethod
+    def normalize_source_url(url):
+        """Use the same URL normalization as the Researcher."""
+        parts = urlsplit(url.strip())
+        return urlunsplit((
+            parts.scheme.lower(),
+            parts.netloc.lower(),
+            parts.path.rstrip("/"),
+            "",
+            "",
+        ))
 
     @staticmethod
     def get_claims(report, source_id):
@@ -124,6 +140,7 @@ class SourceVerifier:
             response_format={"type": "json_object"},
             max_tokens=2000,
         )
+        normalized_page = " ".join(page_text[:self.MAX_TEXT_CHARS].split())
         try:
             content = response.choices[0].message.content
             result = json.loads(content)
@@ -143,8 +160,11 @@ class SourceVerifier:
                     raise ValueError("Invalid evidence verdict.")
                 if not isinstance(quote, str) or not isinstance(reason, str) or not reason.strip():
                     raise ValueError("Invalid evidence explanation.")
-                if quote and quote not in page_text[:self.MAX_TEXT_CHARS]:
-                    raise ValueError("Evidence quote is not present in the source page.")
+                if quote and " ".join(quote.split()) not in normalized_page:
+                    raise EvidenceVerificationError(
+                        f"Evidence quote is not present in source {source['id']} "
+                        f"for claim {claim_id}."
+                    )
                 if verdict == "supported" and not quote:
                     raise ValueError("Supported claim has no evidence quote.")
                 seen.add(claim_id)
@@ -211,10 +231,17 @@ class SourceVerifier:
                     if content_type not in {"text/html", "application/xhtml+xml", "text/plain"}:
                         raise PermanentSourceError(f"Unsupported content type: {content_type}")
                     body = bytearray()
-                    for chunk in response.iter_content(chunk_size=8192):
-                        body.extend(chunk)
-                        if len(body) > self.MAX_BYTES:
-                            raise PermanentSourceError("Source page exceeds the size limit.")
+                    try:
+                        for chunk in response.iter_content(chunk_size=8192):
+                            body.extend(chunk)
+                            if len(body) > self.MAX_BYTES:
+                                raise PermanentSourceError("Source page exceeds the size limit.")
+                    except requests.RequestException as exc:
+                        # Read timeouts can occur after headers have arrived.
+                        # Treat the incomplete page as temporarily unavailable.
+                        raise TemporarySourceError(
+                            f"Source response could not be read: {current_url}"
+                        ) from exc
                     text = body.decode(response.encoding or "utf-8", errors="replace")
                     if content_type != "text/plain":
                         parser = _PageTextParser()
@@ -226,8 +253,27 @@ class SourceVerifier:
             raise PermanentSourceError("Too many redirects.")
 
 
+    @staticmethod
+    def _save_source_result(job, source, result):
+        """Persist a completed source independently, even if a later source fails."""
+        with transaction.atomic():
+            locked_job = ContentJob.objects.select_for_update().get(pk=job.pk)
+            if locked_job.current_stage != ContentJob.Stage.VERIFYING_SOURCES:
+                raise ValueError("Job stage changed during source verification.")
+            ResearchSource.objects.filter(pk=source.pk, job=locked_job).update(
+                verification_status=result["status"],
+                notes=json.dumps({
+                    "cache_version": 1,
+                    "source_id": result["source_id"],
+                    "final_url": result.get("final_url"),
+                    "reason": result["reason"],
+                    "claims": result["claims"],
+                }, ensure_ascii=False),
+                accessed_at=timezone.now(),
+            )
+
     def verify_job(self, job):
-        """Verify the saved research report and advance only with supported evidence."""
+        """Advance with supported claims; keep inaccessible pages out of citations and reading links."""
         existing = ContentJobRevision.objects.filter(
             job=job, stage=ContentJob.Stage.VERIFYING_SOURCES, iteration=1
         ).first()
@@ -245,51 +291,119 @@ class SourceVerifier:
         if not isinstance(report_sources, list) or not report_sources:
             raise ValueError("Research report has no sources.")
 
-        stored_sources = {source.url: source for source in job.research_sources.all()}
+        stored_sources = {}
+        for stored_source in job.research_sources.all():
+            normalized_url = self.normalize_source_url(stored_source.url)
+            if normalized_url in stored_sources:
+                raise ValueError(f"Duplicate stored source URL: {normalized_url}")
+            stored_sources[normalized_url] = stored_source
         results = []
         verified_claim_ids = set()
+        temporary_failures = []
 
         for source in report_sources:
             source_id = source["id"]
-            stored = stored_sources.get(source["url"])
+            stored = stored_sources.get(self.normalize_source_url(source["url"]))
             if stored is None:
                 raise ValueError(f"Research source is missing: {source_id}")
+
+            # Reuse only results written by this version for the same report source.
+            try:
+                cached = json.loads(stored.notes or "{}")
+            except (TypeError, ValueError):
+                cached = {}
+            if (isinstance(cached, dict)
+                    and cached.get("cache_version") in (1, 2)
+                    and cached.get("source_id") == source_id
+                    and stored.verification_status in (
+                        ResearchSource.VerificationStatus.VERIFIED,
+                        ResearchSource.VerificationStatus.REJECTED,
+                    )):
+                results.append({
+                    "source_id": source_id,
+                    "url": stored.url,
+                    "status": stored.verification_status,
+                    "reason": cached["reason"],
+                    "claims": cached["claims"],
+                    "final_url": cached.get("final_url"),
+                })
+                if stored.verification_status == ResearchSource.VerificationStatus.VERIFIED:
+                    verified_claim_ids.update(
+                        item["claim_id"] for item in cached["claims"]
+                        if item["verdict"] == "supported"
+                    )
+                continue
 
             try:
                 page = self.fetch_page(stored.url)
             except PermanentSourceError as exc:
-                results.append({
+                result = {
                     "source_id": source_id,
                     "url": stored.url,
                     "status": ResearchSource.VerificationStatus.REJECTED,
                     "reason": str(exc),
                     "claims": [],
+                }
+                self._save_source_result(job, stored, result)
+                results.append(result)
+                continue
+            except TemporarySourceError as exc:
+                temporary_failures.append({
+                    "source_id": source_id,
+                    "url": stored.url,
+                    "error": str(exc),
                 })
                 continue
 
-            # Temporary fetch failures and AI failures abort without partial writes.
-            evidence = self.verify_evidence(source, report, page["text"])
+            # A failed AI call is retried; completed sources are already cached.
+            try:
+                evidence = self.verify_evidence(source, report, page["text"])
+            except EvidenceVerificationError as exc:
+                temporary_failures.append({
+                    "source_id": source_id,
+                    "url": stored.url,
+                    "error": str(exc),
+                })
+                continue
             claims = evidence["claims"]
-            supported = all(item["verdict"] == "supported" for item in claims)
+            supported = any(item["verdict"] == "supported" for item in claims)
             status = (
                 ResearchSource.VerificationStatus.VERIFIED
                 if supported else ResearchSource.VerificationStatus.REJECTED
             )
             if supported:
                 verified_claim_ids.update(item["claim_id"] for item in claims)
-            results.append({
+            result = {
                 "source_id": source_id,
                 "url": stored.url,
                 "final_url": page["url"],
                 "status": status,
-                "reason": "All linked claims supported." if supported else "One or more linked claims were not supported.",
+                "reason": "At least one linked claim supported." if supported else "No linked claim was supported.",
                 "claims": claims,
-            })
+            }
+            self._save_source_result(job, stored, result)
+            results.append(result)
 
         if not verified_claim_ids:
-            raise ValueError(
-                "No source verified all its linked claims; writing remains blocked."
+            details = "; ".join(
+                f'{item["source_id"]} ({item["url"]}): {item["error"]}'
+                for item in temporary_failures
             )
+            if temporary_failures:
+                raise TemporarySourceError("No verified claims; retry required. " + details)
+            raise ValueError("No verified claims; writing remains blocked.")
+
+        citation_sources = [
+            {"source_id": result["source_id"], "url": result.get("final_url") or result["url"]}
+            for result in results
+            if any(claim["verdict"] == "supported" for claim in result["claims"])
+        ]
+
+        # A URL proposed by the Researcher, or a successful DNS lookup, does
+        # not independently prove that the exact page exists and is relevant.
+        # Do not duplicate citations or publish unconfirmed URLs as reading links.
+        # A future independent page-discovery check can populate this list.
+        further_reading = []
 
         with transaction.atomic():
             locked_job = ContentJob.objects.select_for_update().get(pk=job.pk)
@@ -301,17 +415,6 @@ class SourceVerifier:
             if locked_job.current_stage != ContentJob.Stage.VERIFYING_SOURCES:
                 raise ValueError("Job stage changed during source verification.")
 
-            for result in results:
-                source = stored_sources[result["url"]]
-                ResearchSource.objects.filter(pk=source.pk, job=locked_job).update(
-                    verification_status=result["status"],
-                    notes=json.dumps({
-                        "reason": result["reason"],
-                        "claims": result["claims"],
-                    }, ensure_ascii=False),
-                    accessed_at=timezone.now(),
-                )
-
             revision = ContentJobRevision.objects.create(
                 job=locked_job,
                 stage=ContentJob.Stage.VERIFYING_SOURCES,
@@ -319,6 +422,9 @@ class SourceVerifier:
                 output_data={
                     "sources": results,
                     "verified_claim_ids": sorted(verified_claim_ids),
+                    "citation_sources": citation_sources,
+                    "further_reading": further_reading,
+                    "unverified_sources": temporary_failures,
                 },
             )
             locked_job.current_stage = ContentJob.Stage.WRITING
