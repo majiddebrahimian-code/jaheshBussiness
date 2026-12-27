@@ -13,6 +13,7 @@ class SourceAccount(models.Model):
     )
     is_active = models.BooleanField(default=False)
     initial_fetch_count = models.PositiveIntegerField(default=10)
+    last_fetched_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
