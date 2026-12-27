@@ -1,6 +1,6 @@
 Jahesh Business Content Agent — Project Context
 
-Last updated: 2026-12-27 (Tehran local time) Status: Phases 0–3 complete. Phase 4 Researcher and Orchestrator implemented and manually verified in parts; full end-to-end research run with a new eligible post and focused automated tests remain pending. Next: Add mocked Reviewer/Orchestrator tests and bounded research retries, then test the full pipeline.
+Last updated: 2026-12-27 (Tehran local time) Status: Phases 0–3 complete. Phase 4 Researcher, Source Verifier and Writer v1 implemented. Writer v1 passed 11 focused tests and a real generation test; 31 content_agent tests passed. Next: Add deterministic inline citations and reference rendering before Writer Reviewer.
 
 Purpose
 
@@ -44,7 +44,7 @@ Phase 4: research and article generation (current phase; research implemented, w
 
 Current next action
 
-Continue Phase 4: add focused mocked tests for Reviewer and Orchestrator, implement bounded retries, and verify a new eligible post through the full pipeline before starting Writer.
+Continue Phase 4: implement deterministic inline citations and reference rendering in Writer, verify the existing real article, then start Writer Reviewer and bounded Reflection.
 
 Handoff rule
 
@@ -73,3 +73,29 @@ Session update — 2026-12-27 (Tehran local time)
 Implemented since the previous context: - GapGPT Responses API web search was verified by a completed web_search_call with URL citations. Chat Completions web_search and web_search_options tests did not provide reliable search. - Researcher uses separate search and report generation calls. It requires completed search, extracts URL citations, generates structured Persian research, validates required fields, source IDs/URLs and references in findings/applications, and rejects malformed output. Search citations are provenance, not proof of claim accuracy. - Researcher persists a ContentJobRevision and selected ResearchSource records with pending verification status. Existing research revision is reused on repeated calls; no duplicate sources were created in the tested job. - ContentOrchestrator runs Collector then eligible pending research jobs, filters by completed RESEARCH analysis and collecting stage, and records errors. It uses current_stage, not stage. - Reviewer now runs on every initial RESEARCH decision and selected ambiguous REJECT decisions. Its prompt uses the same four scoring dimensions as Analyzer and rejects superficial business connections. - Post 27 was initially incorrectly accepted (score 65), then force-reanalyzed and correctly rejected (score 15). No Reviewer call was triggered on that particular run. Its old empty collecting job was deleted; source post and analysis remain. - Researcher was manually tested on post 24 (negotiation): revision 1, seven pending research sources. Re-running returned the same revision and did not add sources. - Final Orchestrator repeat: collection received 100, invalid 0, selected 20, created 0, analyzed 0, skipped 20, failed 0; research selected 0, completed 0, skipped 0, failed 0. No new eligible research job existed, so this run did not test a new research call. - Earlier Orchestrator attempt selected post 27 and failed because generated report omitted source_ids in practical_applications. Validation correctly rejected the report. The false-positive job was subsequently removed. - Commit of current Researcher/Orchestrator changes and documentation is not yet confirmed. Check git status and git log before assuming completion. Remote push not confirmed.
 
 Known gaps and tomorrow’s first tasks: 1. Add mocked automated tests for Reviewer routing and Orchestrator success/failure/duplicate behavior; run Django check and content_agent tests. 2. Add bounded retries for research failures. Current Orchestrator returns failed jobs to PENDING, allowing repeated API calls on subsequent runs. Also consider stale PROCESSING recovery and concurrency behavior. 3. Test the full pipeline on a new eligible post, including persistence and idempotency. Validate topic/reason quality and source ID-to-URL pairing. 4. Only then proceed to Writer (Phase 4 article generation). No article writing, SEO, banner, publication or scheduling has been implemented in this update. 5. Update this context with actual commit hash and confirmed tests. Do not store API credentials or secrets.
+
+
+Session update — 2026-12-27 (Tehran local time), Source Verifier and Writer
+
+Source Verifier:
+- Added VERIFYING_SOURCES stage after RESEARCHING. ResearchSource schema unchanged.
+- Fetches HTML source pages, extracts text, checks supporting quotations and asks the model to assess evidence. URL normalization resolves equivalent source URLs. Source results are cached for retry; temporary failures do not necessarily block other sources.
+- Verified evidence is separated from unverified links. A job advances to WRITING only when at least one verified claim is available.
+- Citation sources and further reading are separate. Further reading may include suggested but unverified links; never use those links as evidence.
+- Added 11 dedicated Source Verifier tests; user reported all passed. A real verification run on Job 24 completed with 3 citation sources, 6 verified claims and 4 unavailable/unverified sources.
+- Source verification is not a guarantee of publisher identity or factual truth. The reported Oxford source URL (oxford.edu.eu) must not be assumed to belong to Oxford University. Publisher/domain trust validation remains open.
+
+Writer v1:
+- Implemented creative Persian business article generation using the original X post as a topic and perspective, plus verified research claims.
+- Core principles: creativity, independent analysis and factual honesty. Hypothetical examples must be explicitly identified. No fabricated facts, statistics, quotes, personal experiences or citations.
+- Article structure: title, unheaded introduction, body with natural headings and at least two paragraphs, unheaded conclusion. The source post is not mentioned as an external author.
+- Structured draft stores paragraph text, section, kind and verified claim IDs. Validates structure and claim IDs before saving. Stores citations and further reading separately. Advances WRITING to REVIEWING.
+- Added 11 focused Writer tests. User reported 11/11 passed and 31 total content_agent tests passed.
+- Real test on Job 24 generated a Persian negotiation article about asking better questions, including practical analysis, a hypothetical accounting software sales example and SPIN. Saved Writing revision and advanced Job 24 to REVIEWING. Research and verification revisions were reused, not regenerated.
+- The previous Writing revision ID 3 was intentionally deleted by user to rerun Writer with the same research. No backup was confirmed.
+- Real article quality was reviewed conversationally. Exact fidelity to Maedeh Raheb's writing style has not been validated against a writing sample.
+- Real article stored 3 citations and 4 further-reading links, but neither inline citations nor a visible reference list was rendered. User identified this as a defect.
+- Existing Writer stores all sources supporting used claims, but does not map each paragraph to its source URLs in the displayed article. Next step: deterministic rendering of inline citations from paragraph claim_ids and a final reference list containing only actually cited sources, followed by a separate clearly labeled further-reading section. Do not invent URLs or attribute a claim to an unrelated source.
+- No Writer Reviewer or Writer Reflection implemented yet. Do not confuse these with the earlier ContentAnalyzer Reviewer.
+- Researcher/Orchestrator mocked tests, bounded retries and fresh full-pipeline test remain open.
+- Commit hash and remote push for this latest work are not confirmed. Check git status and git log.
