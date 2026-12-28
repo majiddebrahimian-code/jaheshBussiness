@@ -1,6 +1,7 @@
 """Optimize reviewed Persian articles while preserving evidence provenance."""
 
 import json
+from copy import deepcopy
 import unicodedata
 from pathlib import Path
 
@@ -239,6 +240,75 @@ class SEOService:
             raise ValueError("SEO response must be an object.")
         return result
 
+    @staticmethod
+    def _normalize_keyword_text(value):
+        """Normalize common Persian/Arabic variants for deterministic checks."""
+        value = unicodedata.normalize("NFKC", value).translate(
+            str.maketrans({"ي": "ی", "ى": "ی", "ك": "ک", "ۀ": "ه", "ة": "ه", "\u200c": " "})
+        )
+        value = "".join(
+            char for char in value
+            if not unicodedata.combining(char)
+        )
+        return " ".join(value.casefold().split())
+
+    @classmethod
+    def validate_quality(cls, article, report):
+        """Return advisory checks; these never block a structurally valid article."""
+        blocks = article["blocks"]
+        title = cls._normalize_keyword_text(article["title"])
+        headings = [
+            cls._normalize_keyword_text(block["heading"])
+            for block in blocks if block["section"] == "body"
+        ]
+        body = " ".join(
+            cls._normalize_keyword_text(paragraph["text"])
+            for block in blocks for paragraph in block["paragraphs"]
+        )
+        focus = cls._normalize_keyword_text(report["focus_keyword"])
+        secondary = [
+            keyword for keyword in report["secondary_keywords"]
+            if cls._normalize_keyword_text(keyword) in body
+        ]
+        long_tail = [
+            keyword for keyword in report["long_tail_keywords"]
+            if cls._normalize_keyword_text(keyword) in body
+        ]
+        checks = {
+            "focus_in_title_or_heading": focus in title or any(focus in h for h in headings),
+            "focus_in_body": focus in body,
+            "secondary_keywords_used": secondary,
+            "long_tail_keywords_used": long_tail,
+            "heading_structure_valid": True,
+            "provenance_preserved": True,
+        }
+        warnings = []
+        if not checks["focus_in_title_or_heading"]:
+            warnings.append("Focus keyword is missing from the title and headings.")
+        if not checks["focus_in_body"]:
+            warnings.append("Focus keyword is missing from the article body.")
+        if report["secondary_keywords"] and not secondary:
+            warnings.append("None of the suggested secondary keywords appear in the article.")
+        if report["long_tail_keywords"] and not long_tail:
+            warnings.append("None of the suggested long-tail keywords appear in the article.")
+        return {"passed": not warnings, "checks": checks, "warnings": warnings}
+
+    @staticmethod
+    def _fallback_report():
+        # No metadata was produced: downstream code must not treat it as SEO-approved.
+        return {
+            "seo_title": None,
+            "seo_description": None,
+            "focus_keyword": None,
+            "slug": None,
+            "search_intent": None,
+            "seo_score": None,
+            "secondary_keywords": [],
+            "long_tail_keywords": [],
+            "changes_made": [],
+            "warnings": [],
+        }
+
     def optimize_job(self, job, model=None):
         existing = self._revision(job, ContentJob.Stage.SEO, 1)
         if existing:
@@ -247,11 +317,38 @@ class SEOService:
             raise ValueError("Job is not waiting for SEO.")
 
         payload, writing, review = self.build_input(job)
-        result = self.generate(payload, model=model)
-        optimized = self.validate_article(
-            result.get("optimized_article"), payload["article"]
-        )
-        report = self.validate_report(result.get("seo_report"))
+        # Only the optional SEO work is recoverable. Invalid upstream data,
+        # database errors and stale revisions must still fail rather than advance.
+        try:
+            result = self.generate(payload, model=model)
+        except Exception as exc:
+            optimized = deepcopy(payload["article"])
+            report = self._fallback_report()
+            validation = {
+                "passed": False,
+                "checks": None,
+                "warnings": [f"SEO generation failed: {type(exc).__name__}: {exc}"],
+            }
+            seo_status = "fallback"
+        else:
+            try:
+                optimized = self.validate_article(
+                    result.get("optimized_article"), payload["article"]
+                )
+                report = self.validate_report(result.get("seo_report"))
+            except ValueError as exc:
+                optimized = deepcopy(payload["article"])
+                report = self._fallback_report()
+                validation = {
+                    "passed": False,
+                    "checks": None,
+                    "warnings": [f"SEO output rejected: {exc}"],
+                }
+                seo_status = "fallback"
+            else:
+                validation = self.validate_quality(optimized, report)
+                seo_status = "optimized"
+
         source = writing.output_data
         citations = source["citations"]
         reading = source["further_reading"]
@@ -263,6 +360,8 @@ class SEOService:
                 optimized, citations, reading
             ),
             "seo_report": report,
+            "seo_status": seo_status,
+            "validation": validation,
             "verified_claim_ids": source["verified_claim_ids"],
             "citations": citations,
             "further_reading": reading,

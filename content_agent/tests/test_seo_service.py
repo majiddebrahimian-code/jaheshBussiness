@@ -119,6 +119,8 @@ class SEOServiceTests(TestCase):
         self.assertEqual(revision.output_data["source_writing_iteration"], 1)
         self.assertEqual(revision.output_data["source_review_iteration"], 1)
         self.assertEqual(revision.output_data["seo_report"], self.report())
+        self.assertEqual(revision.output_data["seo_status"], "optimized")
+        self.assertIn("checks", revision.output_data["validation"])
         self.assertEqual(revision.output_data["citations"], self.citations)
         self.assertEqual(revision.output_data["further_reading"], self.reading)
         self.assertEqual(revision.output_data["verified_claim_ids"], [self.claim_id])
@@ -207,35 +209,156 @@ class SEOServiceTests(TestCase):
         with self.assertRaisesRegex(ValueError, "review decision"):
             self.service.optimize_job(self.job)
 
-    def test_malformed_json_does_not_save_or_advance(self):
+    def assert_fallback(self, revision, message):
+        self.job.refresh_from_db()
+        output = revision.output_data
+        self.assertEqual(self.job.current_stage, ContentJob.Stage.LLMO)
+        self.assertEqual(self.seo_revisions().count(), 1)
+        self.assertEqual(output["seo_status"], "fallback")
+        self.assertEqual(output["optimized_article"], self.draft)
+        self.assertIsNot(output["optimized_article"], self.draft)
+        self.assertFalse(output["validation"]["passed"])
+        self.assertIsNone(output["validation"]["checks"])
+        self.assertTrue(any(message in warning for warning in output["validation"]["warnings"]))
+        self.assertIsNone(output["seo_report"]["seo_score"])
+        self.assertIsNone(output["seo_report"]["focus_keyword"])
+        self.assertIsNone(output["seo_report"]["seo_title"])
+        self.assertIsNone(output["seo_report"]["seo_description"])
+        self.assertIsNone(output["seo_report"]["slug"])
+        self.assertEqual(output["seo_report"]["changes_made"], [])
+        self.assertEqual(output["citations"], self.citations)
+        self.assertEqual(output["further_reading"], self.reading)
+        self.assertEqual(output["verified_claim_ids"], [self.claim_id])
+        self.assertIn("[1]", output["article_text"])
+        self.client.chat.assert_called_once()
+
+    def test_malformed_json_saves_fallback_and_advances(self):
         self.writing()
         self.review()
         self.respond(raw="{invalid")
-        with self.assertRaisesRegex(ValueError, "Malformed SEO response"):
-            self.service.optimize_job(self.job)
-        self.job.refresh_from_db()
-        self.assertEqual(self.job.current_stage, ContentJob.Stage.SEO)
-        self.assertFalse(self.seo_revisions().exists())
+        self.assert_fallback(self.service.optimize_job(self.job), "Malformed SEO response")
 
-    def test_llm_exception_does_not_save_or_advance(self):
+    def test_llm_exception_saves_fallback_and_advances(self):
         self.writing()
         self.review()
         self.client.chat.side_effect = RuntimeError("API unavailable")
-        with self.assertRaisesRegex(RuntimeError, "API unavailable"):
+        self.assert_fallback(self.service.optimize_job(self.job), "API unavailable")
+
+    def test_invalid_output_saves_fallback_without_second_call(self):
+        self.writing()
+        self.review()
+        self.respond(raw="[]")
+        revision = self.service.optimize_job(self.job)
+        self.assert_fallback(revision, "SEO response must be an object")
+        self.assertEqual(self.service.optimize_job(self.job).pk, revision.pk)
+        self.client.chat.assert_called_once()
+
+    def test_changed_citations_fall_back_to_original(self):
+        self.writing()
+        self.review()
+        result = self.result()
+        result["optimized_article"]["blocks"][1]["paragraphs"][0]["citation_numbers"] = [2]
+        self.respond(result)
+        self.assert_fallback(self.service.optimize_job(self.job), "citation_numbers")
+
+    def test_missing_citations_fall_back_to_original(self):
+        self.writing()
+        self.review()
+        result = self.result()
+        del result["optimized_article"]["blocks"][1]["paragraphs"][0]["citation_numbers"]
+        self.respond(result)
+        self.assert_fallback(self.service.optimize_job(self.job), "citation_numbers")
+
+    def test_invalid_metadata_falls_back_to_original(self):
+        self.writing()
+        self.review()
+        result = self.result()
+        result["seo_report"]["seo_score"] = 101
+        self.respond(result)
+        self.assert_fallback(self.service.optimize_job(self.job), "SEO score")
+
+    def test_invalid_heading_structure_falls_back_to_original(self):
+        self.writing()
+        self.review()
+        result = self.result()
+        result["optimized_article"]["blocks"][1]["heading_level"] = 3
+        self.respond(result)
+        self.assert_fallback(self.service.optimize_job(self.job), "before an H2")
+
+    def test_keyword_quality_failure_is_advisory(self):
+        self.writing()
+        self.review()
+        result = self.result()
+        result["seo_report"]["focus_keyword"] = "عبارت غایب"
+        result["seo_report"]["secondary_keywords"] = ["کلمه غایب"]
+        result["seo_report"]["long_tail_keywords"] = ["عبارت طولانی غایب"]
+        self.respond(result)
+        revision = self.service.optimize_job(self.job)
+        output = revision.output_data
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.current_stage, ContentJob.Stage.LLMO)
+        self.assertEqual(output["seo_status"], "optimized")
+        self.assertEqual(output["optimized_article"], result["optimized_article"])
+        validation = output["validation"]
+        self.assertFalse(validation["passed"])
+        self.assertFalse(validation["checks"]["focus_in_title_or_heading"])
+        self.assertFalse(validation["checks"]["focus_in_body"])
+        self.assertTrue(validation["checks"]["heading_structure_valid"])
+        self.assertTrue(validation["checks"]["provenance_preserved"])
+        self.assertEqual(len(validation["warnings"]), 4)
+        self.client.chat.assert_called_once()
+
+    def test_all_keyword_checks_can_pass(self):
+        self.writing()
+        self.review()
+        result = self.result()
+        article = result["optimized_article"]
+        article["title"] = "پرسش در مذاکره؛ راهنمای پرسیدن سؤال بهتر"
+        article["blocks"][1]["paragraphs"][0]["text"] = (
+            "پرسش در مذاکره اهمیت دارد. "
+            "پرسش باز می‌تواند اطلاعات بیشتری را آشکار کند."
+        )
+        result["seo_report"]["long_tail_keywords"] = ["پرسش باز می‌تواند اطلاعات بیشتری را آشکار کند"]
+        self.respond(result)
+        revision = self.service.optimize_job(self.job)
+        validation = revision.output_data["validation"]
+        self.assertTrue(validation["passed"], validation["warnings"])
+        self.assertEqual(validation["warnings"], [])
+        self.assertTrue(validation["checks"]["focus_in_title_or_heading"])
+        self.assertTrue(validation["checks"]["focus_in_body"])
+        self.assertEqual(validation["checks"]["secondary_keywords_used"], ["پرسش باز"])
+        self.assertTrue(validation["checks"]["long_tail_keywords_used"])
+        self.assertEqual(revision.output_data["seo_report"]["warnings"], self.report()["warnings"])
+
+    def test_persian_keyword_normalization(self):
+        normalize = self.service._normalize_keyword_text
+        self.assertEqual(normalize("سؤال‌های مؤثر"), normalize("سؤال های مؤثر"))
+        self.assertEqual(normalize("كيك"), normalize("کیک"))
+        self.assertEqual(normalize("پُرسش"), normalize("پرسش"))
+
+    def test_invalid_upstream_provenance_still_blocks_seo(self):
+        draft = deepcopy(self.draft)
+        del draft["blocks"][1]["paragraphs"][0]["citation_numbers"]
+        self.writing(draft=draft)
+        self.review()
+        with self.assertRaisesRegex(ValueError, "citation numbers"):
             self.service.optimize_job(self.job)
+        self.client.chat.assert_not_called()
         self.job.refresh_from_db()
         self.assertEqual(self.job.current_stage, ContentJob.Stage.SEO)
         self.assertFalse(self.seo_revisions().exists())
 
-    def test_invalid_output_can_be_retried(self):
+    def test_database_failure_is_not_swallowed(self):
         self.writing()
         self.review()
-        self.respond(raw="[]")
-        with self.assertRaises(ValueError):
-            self.service.optimize_job(self.job)
         self.respond()
-        self.service.optimize_job(self.job)
-        self.assertEqual(self.seo_revisions().count(), 1)
+        with patch("content_agent.services.seo_service.ContentJobRevision.objects.create",
+                   side_effect=RuntimeError("database unavailable")):
+            with self.assertRaisesRegex(RuntimeError, "database unavailable"):
+                self.service.optimize_job(self.job)
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.current_stage, ContentJob.Stage.SEO)
+        self.assertFalse(self.seo_revisions().exists())
 
     def test_valid_h2_h3_and_multiple_h2(self):
         article = self.optimized()

@@ -75,7 +75,7 @@ Return this JSON shape:
         "section": "introduction",
         "heading": "",
         "paragraphs": [
-          {"text": "Persian paragraph", "kind": "analysis", "claim_ids": []}
+          {"text": "Persian paragraph", "kind": "analysis", "claim_ids": [], "citation_numbers": []}
         ]
       },
       {
@@ -83,14 +83,14 @@ Return this JSON shape:
         "heading": "Persian H2 heading",
         "heading_level": 2,
         "paragraphs": [
-          {"text": "Persian paragraph", "kind": "verified_claim", "claim_ids": ["C1"]}
+          {"text": "Persian paragraph", "kind": "verified_claim", "claim_ids": ["C1"], "citation_numbers": [1]}
         ]
       },
       {
         "section": "conclusion",
         "heading": "",
         "paragraphs": [
-          {"text": "Persian paragraph", "kind": "recommendation", "claim_ids": []}
+          {"text": "Persian paragraph", "kind": "recommendation", "claim_ids": [], "citation_numbers": []}
         ]
       }
     ]
@@ -108,7 +108,8 @@ Return this JSON shape:
     "warnings": ["Concise Persian warning, if applicable"]
   }
 }
-The example claim ID is illustrative only; use the actual IDs supplied by the
-application. Return the complete optimized article, not a patch. Preserve all
+The example claim ID and citation number are illustrative only; copy the actual
+kind, claim_ids and citation_numbers arrays exactly from each input paragraph,
+including empty arrays. Never omit these fields or change their order. Return the complete optimized article, not a patch. Preserve all
 existing citation_numbers on their original paragraphs when supplied. Return
 no Markdown, code fences or extra commentary.
