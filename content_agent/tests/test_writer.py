@@ -70,9 +70,9 @@ class WriterTests(TestCase):
         }
         self.writer = Writer(client=Mock())
 
-    def revision(self, stage, output):
+    def revision(self, stage, output, iteration=1):
         return ContentJobRevision.objects.create(
-            job=self.job, stage=stage, iteration=1, output_data=output,
+            job=self.job, stage=stage, iteration=iteration, output_data=output,
         )
 
     def assert_invalid(self, draft):
@@ -174,3 +174,130 @@ class WriterTests(TestCase):
         self.assertEqual(first.pk, second.pk)
         self.assertEqual(self.writer.generate.call_count, 1)
         self.assertEqual(self.job.revisions.filter(stage=ContentJob.Stage.WRITING).count(), 1)
+
+    def prepare_revision(self, approved=False, iteration=1):
+        self.writer.generate = Mock(return_value=deepcopy(self.draft))
+        writing = self.writer.write_job(self.job)
+        review = self.revision(ContentJob.Stage.REVIEWING, {
+            "score": 70 if not approved else 90,
+            "approved": approved,
+            "summary": "مقاله نیاز به اصلاح دارد.",
+            "issues": [{
+                "category": "writing", "severity": "major",
+                "location": "body:0", "feedback": "مثال را واضح‌تر توضیح بده.",
+            }],
+        }, iteration=iteration)
+        self.writer.generate.reset_mock()
+        return writing, review
+
+    def test_revision_saves_second_iteration_and_passes_review(self):
+        first, review = self.prepare_revision()
+        revised = deepcopy(self.draft)
+        revised["blocks"][1]["paragraphs"][1]["text"] = "در یک مثال فرضی، تمرین کنید."
+        self.writer.generate.return_value = revised
+        result = self.writer.revise_job(self.job, iteration=2, model="revision-model")
+        self.job.refresh_from_db()
+        self.assertEqual(result.iteration, 2)
+        self.assertEqual(result.output_data["draft"]["blocks"][1]["paragraphs"][1]["text"], "در یک مثال فرضی، تمرین کنید.")
+        self.assertEqual(self.job.current_stage, ContentJob.Stage.REVIEWING)
+        payload = self.writer.generate.call_args.args[0]
+        self.assertEqual(payload["article_review"]["score"], 70)
+        self.assertEqual(payload["article_review"]["issues"], review.output_data["issues"])
+        self.assertEqual(payload["previous_draft"]["title"], first.output_data["draft"]["title"])
+        self.assertNotIn("citation_numbers", payload["previous_draft"]["blocks"][1]["paragraphs"][0])
+        self.assertEqual(payload["verified_claims"][0]["claim_id"], self.claim_id)
+        self.assertEqual(self.writer.generate.call_args.kwargs, {"model": "revision-model", "revision": True})
+
+    def test_revision_rebuilds_citations(self):
+        self.prepare_revision()
+        result = self.writer.revise_job(self.job, iteration=2)
+        self.assertEqual(result.output_data["citations"][0]["source_id"], "S1")
+        self.assertEqual(result.output_data["citations"][0]["number"], 1)
+        self.assertEqual(result.output_data["draft"]["blocks"][1]["paragraphs"][0]["citation_numbers"], [1])
+        self.assertEqual(result.output_data["further_reading"], [])
+        self.assertIn("[1]", result.output_data["article_text"])
+
+    def test_revision_is_idempotent(self):
+        self.prepare_revision()
+        first = self.writer.revise_job(self.job, iteration=2)
+        second = self.writer.revise_job(self.job, iteration=2)
+        self.assertEqual(first.pk, second.pk)
+        self.writer.generate.assert_called_once()
+        self.assertEqual(self.job.revisions.filter(stage=ContentJob.Stage.WRITING, iteration=2).count(), 1)
+
+    def test_approved_review_blocks_revision(self):
+        self.prepare_revision(approved=True)
+        with self.assertRaisesMessage(ValueError, "approved article"):
+            self.writer.revise_job(self.job, iteration=2)
+        self.writer.generate.assert_not_called()
+        self.assertFalse(self.job.revisions.filter(stage=ContentJob.Stage.WRITING, iteration=2).exists())
+
+    def test_missing_review_blocks_revision(self):
+        self.writer.generate = Mock(return_value=deepcopy(self.draft))
+        self.writer.write_job(self.job)
+        self.writer.generate.reset_mock()
+        with self.assertRaisesMessage(ValueError, "Previous writing and review"):
+            self.writer.revise_job(self.job, iteration=2)
+        self.writer.generate.assert_not_called()
+
+    def test_invalid_revision_iteration(self):
+        self.prepare_revision()
+        for iteration in (0, 1, -1, True, 2.5, "2", None):
+            with self.subTest(iteration=iteration):
+                with self.assertRaises(ValueError):
+                    self.writer.revise_job(self.job, iteration=iteration)
+        self.writer.generate.assert_not_called()
+
+    def test_wrong_stage_blocks_revision(self):
+        self.prepare_revision()
+        self.job.current_stage = ContentJob.Stage.VERIFYING_SOURCES
+        self.job.save(update_fields=["current_stage"])
+        with self.assertRaisesMessage(ValueError, "not waiting"):
+            self.writer.revise_job(self.job, iteration=2)
+        self.writer.generate.assert_not_called()
+
+    def test_invalid_revised_draft_does_not_save(self):
+        self.prepare_revision()
+        invalid = deepcopy(self.draft)
+        invalid["blocks"][1]["paragraphs"][0]["claim_ids"] = ["unknown:0"]
+        self.writer.generate.return_value = invalid
+        with self.assertRaises(ValueError):
+            self.writer.revise_job(self.job, iteration=2)
+        self.assertFalse(self.job.revisions.filter(stage=ContentJob.Stage.WRITING, iteration=2).exists())
+
+    def test_generation_failure_can_be_retried(self):
+        self.prepare_revision()
+        self.writer.generate.side_effect = [RuntimeError("LLM unavailable"), deepcopy(self.draft)]
+        with self.assertRaises(RuntimeError):
+            self.writer.revise_job(self.job, iteration=2)
+        self.assertFalse(self.job.revisions.filter(stage=ContentJob.Stage.WRITING, iteration=2).exists())
+        result = self.writer.revise_job(self.job, iteration=2)
+        self.assertEqual(result.iteration, 2)
+
+    def test_third_iteration_uses_second_review(self):
+        self.prepare_revision()
+        second = self.writer.revise_job(self.job, iteration=2)
+        self.revision(ContentJob.Stage.REVIEWING, {
+            "score": 75, "approved": False, "summary": "جمع‌بندی بهتر شود.",
+            "issues": [],
+        }, iteration=2)
+        self.writer.generate.reset_mock()
+        third = self.writer.revise_job(self.job, iteration=3)
+        self.assertEqual(third.iteration, 3)
+        payload = self.writer.generate.call_args.args[0]
+        self.assertEqual(payload["article_review"]["score"], 75)
+        self.assertEqual(payload["previous_draft"]["title"], second.output_data["draft"]["title"])
+
+    def test_initial_writer_accepts_explicit_model(self):
+        self.writer.generate = Mock(return_value=deepcopy(self.draft))
+        self.writer.write_job(self.job, model="initial-model")
+        self.assertEqual(self.writer.generate.call_args.kwargs, {"model": "initial-model"})
+
+    def test_revision_rejects_unverified_source_as_evidence(self):
+        self.prepare_revision()
+        invalid = deepcopy(self.draft)
+        invalid["blocks"][1]["paragraphs"][0]["claim_ids"] = ["S2"]
+        self.writer.generate.return_value = invalid
+        with self.assertRaises(ValueError):
+            self.writer.revise_job(self.job, iteration=2)
+        self.assertFalse(self.job.revisions.filter(stage=ContentJob.Stage.WRITING, iteration=2).exists())

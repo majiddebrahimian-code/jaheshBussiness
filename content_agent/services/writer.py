@@ -86,10 +86,37 @@ independent SEO package; that is handled in a later stage.
         self.client = client if client is not None else GapGPTClient()
 
     @staticmethod
-    def _revision(job, stage):
+    def _revision(job, stage, iteration=1):
         return ContentJobRevision.objects.filter(
-            job=job, stage=stage, iteration=1
+            job=job, stage=stage, iteration=iteration
         ).first()
+
+    @staticmethod
+    def _validate_revision_iteration(iteration):
+        if isinstance(iteration, bool) or not isinstance(iteration, int) or iteration < 2:
+            raise ValueError("Revision iteration must be an integer greater than one.")
+
+    @staticmethod
+    def _draft_for_revision(draft):
+        """Pass editorial content, never application-generated citation numbers."""
+        return {
+            "title": draft["title"],
+            "blocks": [
+                {
+                    "section": block["section"],
+                    "heading": block["heading"],
+                    "paragraphs": [
+                        {
+                            "text": paragraph["text"],
+                            "kind": paragraph["kind"],
+                            "claim_ids": paragraph["claim_ids"],
+                        }
+                        for paragraph in block["paragraphs"]
+                    ],
+                }
+                for block in draft["blocks"]
+            ],
+        }
 
     @staticmethod
     def _claim_map(report):
@@ -257,11 +284,27 @@ independent SEO package; that is handled in a later stage.
             raise ValueError("Draft does not use any verified claims.")
         return used_claims
 
-    def generate(self, payload):
+    def generate(self, payload, model=None, revision=False):
+        system_prompt = self.SYSTEM_PROMPT
+        if revision:
+            system_prompt += """
+
+REVISION TASK:
+Revise the complete previous draft using the article review.
+Address the review's actionable issues and improve the article as a whole.
+Preserve strong material and the original topic. Do not invent evidence,
+claims, citations, or claim IDs to satisfy reviewer feedback.
+The verified claims supplied by the application remain the only permitted
+external factual evidence. Do not use the review as factual evidence.
+Re-evaluate claim IDs for every paragraph; remove or correct unsupported
+assertions. Return the complete revised article in the same JSON format,
+not a patch or an explanation of the changes.
+"""
         response = self.client.chat(
             agent_type="writer",
+            model=model,
             messages=[
-                {"role": "system", "content": self.SYSTEM_PROMPT},
+                {"role": "system", "content": system_prompt},
                 {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
             ],
             response_format={"type": "json_object"},
@@ -272,7 +315,7 @@ independent SEO package; that is handled in a later stage.
         except (AttributeError, IndexError, TypeError, json.JSONDecodeError) as exc:
             raise ValueError("Malformed writer response.") from exc
 
-    def write_job(self, job):
+    def write_job(self, job, model=None):
         existing = self._revision(job, ContentJob.Stage.WRITING)
         if existing:
             return existing
@@ -280,7 +323,7 @@ independent SEO package; that is handled in a later stage.
             raise ValueError("Job is not waiting for writing.")
 
         payload, citation_map, reading = self.build_input(job)
-        draft = self.generate(payload)
+        draft = self.generate(payload, model=model)
         allowed = {item["claim_id"] for item in payload["verified_claims"]}
         used_claims = self.validate_draft(draft, allowed)
         citation_service = CitationService()
@@ -319,4 +362,92 @@ independent SEO package; that is handled in a later stage.
             locked_job.error_message = ""
             locked_job.save(update_fields=["current_stage", "error_message", "updated_at"])
         job.current_stage = ContentJob.Stage.REVIEWING
+        return revision
+
+
+    def revise_job(self, job, iteration, model=None):
+        """Create a new writing iteration from the previous article review."""
+        self._validate_revision_iteration(iteration)
+        existing = self._revision(job, ContentJob.Stage.WRITING, iteration)
+        if existing:
+            return existing
+        if job.current_stage != ContentJob.Stage.REVIEWING:
+            raise ValueError("Job is not waiting for article revision.")
+
+        previous_iteration = iteration - 1
+        previous_writing = self._revision(
+            job, ContentJob.Stage.WRITING, previous_iteration
+        )
+        previous_review = self._revision(
+            job, ContentJob.Stage.REVIEWING, previous_iteration
+        )
+        if previous_writing is None or previous_review is None:
+            raise ValueError("Previous writing and review must be completed.")
+
+        review = previous_review.output_data
+        if (
+            not isinstance(review, dict)
+            or not isinstance(review.get("approved"), bool)
+            or not isinstance(review.get("issues"), list)
+            or not isinstance(review.get("summary"), str)
+            or not review["summary"].strip()
+        ):
+            raise ValueError("Invalid previous article review.")
+        if review["approved"]:
+            raise ValueError("An approved article does not require revision.")
+
+        payload, citation_map, reading = self.build_input(job)
+        payload["previous_draft"] = self._draft_for_revision(
+            previous_writing.output_data["draft"]
+        )
+        payload["article_review"] = {
+            "score": review["score"],
+            "summary": review["summary"],
+            "issues": review["issues"],
+        }
+
+        draft = self.generate(payload, model=model, revision=True)
+        allowed = {item["claim_id"] for item in payload["verified_claims"]}
+        used_claims = self.validate_draft(draft, allowed)
+
+        # Rebuild citations from verified evidence; never reuse old numbers.
+        citation_service = CitationService()
+        draft, citations = citation_service.attach_citations(
+            draft,
+            payload["verified_claims"],
+            citation_map,
+        )
+        article_text = citation_service.build_article_text(
+            draft,
+            citations,
+            reading,
+        )
+        output = {
+            "draft": draft,
+            "article_text": article_text,
+            "verified_claim_ids": sorted(used_claims),
+            "citations": citations,
+            "further_reading": reading,
+        }
+
+        with transaction.atomic():
+            locked_job = ContentJob.objects.select_for_update().get(pk=job.pk)
+            existing = self._revision(
+                locked_job, ContentJob.Stage.WRITING, iteration
+            )
+            if existing:
+                return existing
+            if locked_job.current_stage != ContentJob.Stage.REVIEWING:
+                raise ValueError("Job stage changed during article revision.")
+            # Another worker must not have reviewed or advanced this iteration.
+            if self._revision(locked_job, ContentJob.Stage.REVIEWING, iteration):
+                raise ValueError("This writing iteration has already been reviewed.")
+            revision = ContentJobRevision.objects.create(
+                job=locked_job,
+                stage=ContentJob.Stage.WRITING,
+                iteration=iteration,
+                output_data=output,
+            )
+            locked_job.error_message = ""
+            locked_job.save(update_fields=["error_message", "updated_at"])
         return revision
