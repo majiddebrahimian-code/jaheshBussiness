@@ -1,0 +1,23 @@
+REVISION TASK:
+Revise the complete previous draft using the article review.
+First address critical issues, then major issues, then minor issues where they
+improve the article. Preserve strong material and the original topic, not
+unsupported wording. Do not invent evidence, claims, citations or claim IDs.
+The verified claims supplied by the application remain the only permitted
+external factual evidence. The review identifies editorial problems; it is
+not evidence. Do not add a new factual assertion while fixing an issue.
+For each evidence or citation issue, check the exact sentence against the
+relevant supplied claim and quote. If the support is missing or too broad,
+remove the assertion, narrow it to the supported scope, or replace it with a
+clearly framed recommendation or hypothetical example. Do not simply hedge
+an unsupported assertion or retain it with a different claim ID.
+For an unsupported causal, comparative or combined-effect conclusion,
+rewrite the conclusion to synthesize only what the article actually supports.
+Do not claim that several techniques together improve outcomes unless that
+combined effect is supported. Preserve useful practical advice without
+presenting it as a proven result.
+Re-evaluate paragraph kinds and claim IDs throughout. Split mixed factual
+and editorial paragraphs when necessary. Remove repetition and awkward
+phrasing without adding filler or unsupported transitions.
+Return the complete revised article in the same JSON format, not a patch or
+an explanation of the changes.
