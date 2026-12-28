@@ -1,5 +1,5 @@
-from unittest.mock import patch
 
+from unittest.mock import Mock, patch
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -340,3 +340,129 @@ class ContentOrchestratorTests(TestCase):
             verifier.return_value.verify_job.side_effect = RuntimeError("verification failed")
             self.assertEqual(self.orchestrator.process_source_verification_job(self.job.pk), "failed")
         self.assert_state(ContentJob.Stage.VERIFYING_SOURCES, error="verification failed")
+
+    def test_seo_job_claims_and_releases_to_llmo(self):
+        self.job.current_stage = ContentJob.Stage.SEO
+        self.job.error_message = "old error"
+        self.job.save(update_fields=["current_stage", "error_message"])
+        with patch("content_agent.services.content_orchestrator.SEOService") as service:
+            def optimize(job, model=None):
+                self.assertEqual(job.status, ContentJob.Status.PROCESSING)
+                self.assertEqual(job.error_message, "")
+                self.assertEqual(model, "seo-model")
+                revision = self.save_revision(
+                    job, ContentJob.Stage.SEO, 1, {"seo_report": {"seo_score": 90}}
+                )
+                job.current_stage = ContentJob.Stage.LLMO
+                job.save(update_fields=["current_stage"])
+                return revision
+            service.return_value.optimize_job.side_effect = optimize
+            self.assertEqual(self.orchestrator.process_seo_job(
+                self.job.pk, model="seo-model"
+            ), "completed")
+        self.assert_state(ContentJob.Stage.LLMO, error="")
+        service.return_value.optimize_job.assert_called_once()
+
+    @override_settings(CONTENT_SEO_MODEL="configured-seo")
+    def test_seo_model_defaults_to_settings(self):
+        self.job.current_stage = ContentJob.Stage.SEO
+        self.job.save(update_fields=["current_stage"])
+        with patch("content_agent.services.content_orchestrator.SEOService") as service:
+            def optimize(job, model=None):
+                self.assertEqual(model, "configured-seo")
+                return self.save_revision(job, ContentJob.Stage.SEO, 1, {})
+            service.return_value.optimize_job.side_effect = optimize
+            self.assertEqual(self.orchestrator.process_seo_job(self.job.pk), "completed")
+        self.assert_state(ContentJob.Stage.LLMO)
+
+    def test_seo_failure_releases_job_and_preserves_error(self):
+        self.job.current_stage = ContentJob.Stage.SEO
+        self.job.save(update_fields=["current_stage"])
+        with patch("content_agent.services.content_orchestrator.SEOService") as service:
+            service.return_value.optimize_job.side_effect = RuntimeError("SEO API failed")
+            self.assertEqual(self.orchestrator.process_seo_job(self.job.pk), "failed")
+        self.assert_state(ContentJob.Stage.SEO, error="SEO API failed")
+        self.assertFalse(self.job.revisions.filter(stage=ContentJob.Stage.SEO).exists())
+
+    def test_seo_skips_wrong_stage_and_processing_jobs(self):
+        with patch("content_agent.services.content_orchestrator.SEOService") as service:
+            self.assertEqual(self.orchestrator.process_seo_job(self.job.pk), "skipped")
+            self.job.current_stage = ContentJob.Stage.SEO
+            self.job.status = ContentJob.Status.PROCESSING
+            self.job.save(update_fields=["current_stage", "status"])
+            self.assertEqual(self.orchestrator.process_seo_job(self.job.pk), "skipped")
+            self.job.status = ContentJob.Status.FAILED
+            self.job.save(update_fields=["status"])
+            self.assertEqual(self.orchestrator.process_seo_job(self.job.pk), "skipped")
+            service.assert_not_called()
+
+    def test_seo_recovers_existing_revision_without_creating_duplicate(self):
+        self.job.current_stage = ContentJob.Stage.SEO
+        self.job.save(update_fields=["current_stage"])
+        existing = self.save_revision(self.job, ContentJob.Stage.SEO, 1, {"existing": True})
+        with patch("content_agent.services.content_orchestrator.SEOService") as service:
+            service.return_value.optimize_job.return_value = existing
+            self.assertEqual(self.orchestrator.process_seo_job(self.job.pk), "completed")
+        self.assert_state(ContentJob.Stage.LLMO)
+        self.assertEqual(self.job.revisions.filter(stage=ContentJob.Stage.SEO).count(), 1)
+
+    def test_seo_requires_persisted_revision(self):
+        self.job.current_stage = ContentJob.Stage.SEO
+        self.job.save(update_fields=["current_stage"])
+        with patch("content_agent.services.content_orchestrator.SEOService") as service:
+            service.return_value.optimize_job.return_value = Mock(pk=999999)
+            self.assertEqual(self.orchestrator.process_seo_job(self.job.pk), "failed")
+        self.assert_state(ContentJob.Stage.SEO, error="SEO revision was not persisted")
+
+    def test_seo_batch_filters_account_and_stage(self):
+        self.job.current_stage = ContentJob.Stage.SEO
+        self.job.save(update_fields=["current_stage"])
+        other_account = SourceAccount.objects.create(username="seo-other-account")
+        self.make_job(stage=ContentJob.Stage.SEO, account=other_account)
+        self.make_job(stage=ContentJob.Stage.LLMO)
+        self.make_job(stage=ContentJob.Stage.SEO, status=ContentJob.Status.PROCESSING)
+        with patch.object(self.orchestrator, "process_seo_job", return_value="completed") as process:
+            result = self.orchestrator.process_pending_seo(
+                account=self.account, limit=1, model="batch-seo"
+            )
+        self.assertEqual(result, {"selected": 1, "completed": 1, "skipped": 0, "failed": 0})
+        process.assert_called_once_with(self.job.pk, model="batch-seo")
+
+    def test_seo_batch_continues_after_failure(self):
+        self.job.current_stage = ContentJob.Stage.SEO
+        self.job.save(update_fields=["current_stage"])
+        second = self.make_job(stage=ContentJob.Stage.SEO)
+        def process(job_id, model=None):
+            return "failed" if job_id == self.job.pk else "completed"
+        with patch.object(self.orchestrator, "process_seo_job", side_effect=process):
+            result = self.orchestrator.process_pending_seo(account=self.account, limit=10)
+        self.assertEqual(result, {"selected": 2, "completed": 1, "skipped": 0, "failed": 1})
+
+    def test_seo_batch_rejects_invalid_limit(self):
+        for limit in (0, -1, True, 1.5, "2", None):
+            with self.subTest(limit=limit):
+                with self.assertRaisesRegex(ValueError, "positive integer"):
+                    self.orchestrator.process_pending_seo(limit=limit)
+
+    def test_run_calls_seo_after_articles_with_independent_options(self):
+        with patch("content_agent.services.content_orchestrator.Collector"), \
+             patch.object(self.orchestrator, "process_pending_research"), \
+             patch.object(self.orchestrator, "process_pending_source_verification"), \
+             patch.object(self.orchestrator, "process_pending_articles") as articles, \
+             patch.object(self.orchestrator, "process_pending_seo") as seo:
+            result = self.orchestrator.run(
+                self.account, research_limit=3, article_limit=4,
+                seo_limit=5, seo_model="seo-model",
+            )
+        seo.assert_called_once_with(account=self.account, limit=5, model="seo-model")
+        self.assertEqual(result["seo"], seo.return_value)
+        self.assertEqual(result["articles"], articles.return_value)
+
+    def test_run_defaults_seo_limit_to_research_limit(self):
+        with patch("content_agent.services.content_orchestrator.Collector"), \
+             patch.object(self.orchestrator, "process_pending_research"), \
+             patch.object(self.orchestrator, "process_pending_source_verification"), \
+             patch.object(self.orchestrator, "process_pending_articles"), \
+             patch.object(self.orchestrator, "process_pending_seo") as seo:
+            self.orchestrator.run(self.account, research_limit=7)
+        seo.assert_called_once_with(account=self.account, limit=7, model=None)

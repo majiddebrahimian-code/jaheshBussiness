@@ -5,6 +5,7 @@ from content_agent.models import ContentAnalysis, ContentJob, ContentJobRevision
 from content_agent.services.article_reviewer import ArticleReviewer
 from content_agent.services.collector import Collector
 from content_agent.services.researcher import Researcher
+from content_agent.services.seo_service import SEOService
 from content_agent.services.source_verifier import SourceVerifier
 from content_agent.services.writer import Writer
 
@@ -15,6 +16,7 @@ class ContentOrchestrator:
     def run(
         self, account, research_limit=10, article_limit=None,
         writer_model=None, reviewer_model=None, max_review_rounds=None,
+        seo_limit=None, seo_model=None,
     ):
         collection_result = Collector().collect(account)
         research_result = self.process_pending_research(
@@ -32,11 +34,17 @@ class ContentOrchestrator:
             reviewer_model=reviewer_model,
             max_review_rounds=max_review_rounds,
         )
+        seo_result = self.process_pending_seo(
+            account=account,
+            limit=research_limit if seo_limit is None else seo_limit,
+            model=seo_model,
+        )
         return {
             "collection": collection_result,
             "research": research_result,
             "verification": verification_result,
             "articles": article_result,
+            "seo": seo_result,
         }
 
     def process_pending_research(self, account=None, limit=10):
@@ -320,3 +328,78 @@ class ContentOrchestrator:
         except Exception as exc:
             self._release_article_job(job_id, str(exc))
             return "failed"
+
+    def process_pending_seo(self, account=None, limit=10, model=None):
+        """Process pending SEO jobs for one account or all accounts."""
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+            raise ValueError("limit must be a positive integer.")
+        if model is None:
+            model = getattr(settings, "CONTENT_SEO_MODEL", None)
+        jobs = ContentJob.objects.filter(
+            status=ContentJob.Status.PENDING,
+            current_stage=ContentJob.Stage.SEO,
+        )
+        if account is not None:
+            jobs = jobs.filter(source_post__account=account)
+        job_ids = list(
+            jobs.order_by("updated_at", "pk").values_list("pk", flat=True)[:limit]
+        )
+        result = {"selected": len(job_ids), "completed": 0, "skipped": 0, "failed": 0}
+        for job_id in job_ids:
+            outcome = self.process_seo_job(job_id, model=model)
+            result[outcome] += 1
+        return result
+
+    def process_seo_job(self, job_id, model=None):
+        """Claim one SEO job, optimize it, and release it safely."""
+        if model is None:
+            model = getattr(settings, "CONTENT_SEO_MODEL", None)
+        with transaction.atomic():
+            job = ContentJob.objects.select_for_update().get(pk=job_id)
+            if (
+                job.status != ContentJob.Status.PENDING
+                or job.current_stage != ContentJob.Stage.SEO
+            ):
+                return "skipped"
+            job.status = ContentJob.Status.PROCESSING
+            job.error_message = ""
+            job.save(update_fields=["status", "error_message", "updated_at"])
+
+        try:
+            revision = SEOService().optimize_job(job, model=model)
+            with transaction.atomic():
+                locked_job = ContentJob.objects.select_for_update().get(pk=job_id)
+                if locked_job.status != ContentJob.Status.PROCESSING:
+                    raise ValueError("Job is no longer processing SEO.")
+                if locked_job.current_stage == ContentJob.Stage.SEO:
+                    # Recover a previously saved revision if the stage was not advanced.
+                    persisted = ContentJobRevision.objects.filter(
+                        job=locked_job, stage=ContentJob.Stage.SEO, iteration=1,
+                        pk=revision.pk,
+                    ).exists()
+                    if not persisted:
+                        raise ValueError("SEO revision was not persisted.")
+                    locked_job.current_stage = ContentJob.Stage.LLMO
+                elif locked_job.current_stage != ContentJob.Stage.LLMO:
+                    raise ValueError("Unexpected job stage after SEO.")
+                if not ContentJobRevision.objects.filter(
+                    job=locked_job, stage=ContentJob.Stage.SEO, iteration=1,
+                    pk=revision.pk,
+                ).exists():
+                    raise ValueError("SEO revision was not persisted.")
+                locked_job.status = ContentJob.Status.PENDING
+                locked_job.error_message = ""
+                locked_job.save(update_fields=[
+                    "current_stage", "status", "error_message", "updated_at",
+                ])
+        except Exception as exc:
+            with transaction.atomic():
+                locked_job = ContentJob.objects.select_for_update().get(pk=job_id)
+                if locked_job.status == ContentJob.Status.PROCESSING:
+                    locked_job.status = ContentJob.Status.PENDING
+                    locked_job.error_message = str(exc)
+                    locked_job.save(update_fields=[
+                        "status", "error_message", "updated_at",
+                    ])
+            return "failed"
+        return "completed"
