@@ -11,7 +11,7 @@ from content_agent.models import (
 )
 from content_agent.services.source_verifier import (
     EvidenceVerificationError, SourceVerifier,
-    TemporarySourceError,
+    TemporarySourceError, PermanentSourceError,
 )
 
 
@@ -153,6 +153,68 @@ class SourceVerifierJobTests(TestCase):
         self.assertEqual(self.sources[1].verification_status, ResearchSource.VerificationStatus.REJECTED)
         self.assertEqual(revision.output_data["verified_claim_ids"], ["key_findings:0"])
         self.assertEqual([s["source_id"] for s in revision.output_data["citation_sources"]], ["S1"])
+        self.assertEqual([s["source_id"] for s in revision.output_data["further_reading"]], ["S2"])
+
+    def test_job24_observed_mixed_sources_match_expected_partition(self):
+        # Regression fixture based on the observed Job 24 output.
+        source_urls = {
+            "S1": "https://www.pearson.de/media/muster/ext/9781292139029.pdf",
+            "S2": "https://oxford.edu.eu/training/sales-and-negotiation-skills/2/",
+            "S3": "https://www.routledge.com/SPIN-Selling/Rackham/p/book/9781138465954",
+            "S4": "https://benjaminball.com/blog/sales-discovery-questions",
+            "S5": "https://go.sandler.com/bestsalespeople/insights/blog/categories/management-and-leadership/ask-dont-tell-sales-questioning-techniques-that-",
+            "S6": "https://brooksgroup.com/sales-training-blog/sales-discovery-questions/",
+            "S7": "https://brooksgroup.com/sales-training-blog/sales-probing-questions-uncover-buyer-needs",
+        }
+        self.report["sources"] = [
+            {"id": sid, "title": sid, "url": url}
+            for sid, url in source_urls.items()
+        ]
+        self.report["key_findings"] = [
+            {"finding": sid, "evidence": "Context", "source_ids": [sid]}
+            for sid in source_urls
+        ]
+        revision = self.job.revisions.get(stage=ContentJob.Stage.RESEARCHING)
+        revision.output_data = {"report": self.report}
+        revision.save(update_fields=["output_data"])
+        self.job.research_sources.all().delete()
+        for sid, url in source_urls.items():
+            ResearchSource.objects.create(job=self.job, title=sid, url=url)
+
+        def fetch(url):
+            if url == source_urls["S1"]:
+                raise TemporarySourceError("Unable to resolve source host.")
+            if url == source_urls["S4"]:
+                raise TemporarySourceError("Source response could not be read.")
+            if url == source_urls["S5"]:
+                raise TemporarySourceError("Unable to resolve source host.")
+            return {"url": url, "text": "Test evidence"}
+
+        def verify(source, report, text):
+            sid = source["id"]
+            if sid in {"S3", "S7"}:
+                raise EvidenceVerificationError(
+                    f"Evidence quote is not present in source {sid}."
+                )
+            index = list(source_urls).index(sid)
+            return {"claims": [self.claim(
+                f"key_findings:{index}",
+                "supported" if sid in {"S2", "S6"} else "unsupported",
+            )]}
+
+        self.fetch.side_effect = fetch
+        self.verify.side_effect = verify
+        output = self.verifier.verify_job(self.job).output_data
+        citations = {item["source_id"] for item in output["citation_sources"]}
+        reading = {item["source_id"] for item in output["further_reading"]}
+        self.assertSetEqual(citations, {"S2", "S6"})
+        self.assertSetEqual(reading, {"S1", "S3", "S4", "S5", "S7"})
+        self.assertTrue(citations.isdisjoint(reading))
+        self.assertSetEqual(citations | reading, set(source_urls))
+        self.assertEqual(len(output["citation_sources"]), 2)
+        self.assertEqual(len(output["further_reading"]), 5)
+        self.assertEqual(self.fetch.call_count, 7)
+        self.assertEqual(self.verify.call_count, 4)
 
     def test_no_supported_claim_blocks_writing(self):
         self.verify.side_effect = [
@@ -178,6 +240,46 @@ class SourceVerifierJobTests(TestCase):
         self.assertEqual(self.sources[1].verification_status, ResearchSource.VerificationStatus.PENDING)
         self.assertEqual([s["source_id"] for s in revision.output_data["citation_sources"]], ["S1"])
         self.assertEqual([s["source_id"] for s in revision.output_data["unverified_sources"]], ["S2"])
+        self.assertEqual([s["source_id"] for s in revision.output_data["further_reading"]], ["S2"])
+
+    def test_invalid_quote_becomes_further_reading(self):
+        self.verify.side_effect = [
+            {"claims": [self.claim("key_findings:0")]},
+            EvidenceVerificationError("Fabricated quote"),
+        ]
+        revision = self.verifier.verify_job(self.job)
+        self.assertEqual([s["source_id"] for s in revision.output_data["citation_sources"]], ["S1"])
+        self.assertEqual([s["source_id"] for s in revision.output_data["further_reading"]], ["S2"])
+
+    def test_public_404_becomes_further_reading(self):
+        self.fetch.side_effect = [
+            {"url": self.sources[0].url, "text": "Test evidence"},
+            PermanentSourceError("Source returned HTTP 404."),
+        ]
+        self.verify.return_value = {"claims": [self.claim("key_findings:0")]}
+        revision = self.verifier.verify_job(self.job)
+        self.assertEqual([s["source_id"] for s in revision.output_data["further_reading"]], ["S2"])
+
+    def test_cached_rejected_source_stays_in_further_reading(self):
+        self.verify.side_effect = [
+            {"claims": [self.claim("key_findings:0")]},
+            {"claims": [self.claim("key_findings:1", "unsupported")]},
+        ]
+        first = self.verifier.verify_job(self.job)
+        ContentJobRevision.objects.filter(pk=first.pk).delete()
+        self.job.current_stage = ContentJob.Stage.VERIFYING_SOURCES
+        self.job.save(update_fields=["current_stage"])
+        self.fetch.reset_mock()
+        self.verify.reset_mock()
+        second = self.verifier.verify_job(self.job)
+        self.fetch.assert_not_called()
+        self.verify.assert_not_called()
+        self.assertEqual([s["source_id"] for s in second.output_data["further_reading"]], ["S2"])
+
+    def test_invalid_reading_urls_are_excluded(self):
+        for url in ("file:///etc/passwd", "http://127.0.0.1/x", "https://user:pass@example.com/x"):
+            self.assertFalse(self.verifier.is_public_reading_url(url))
+        self.assertTrue(self.verifier.is_public_reading_url("https://example.com/article"))
 
     def test_all_timeouts_block_writing(self):
         self.fetch.side_effect = TemporarySourceError("timeout")

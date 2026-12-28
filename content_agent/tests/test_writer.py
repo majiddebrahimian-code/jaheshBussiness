@@ -119,7 +119,7 @@ class WriterTests(TestCase):
     def test_unverified_source_is_not_citation_or_model_evidence(self):
         payload, citations, reading = self.writer.build_input(self.job)
         self.assertEqual(set(citations), {"S1"})
-        self.assertEqual([item["source_id"] for item in reading], ["S2"])
+        self.assertEqual(reading, [])
         self.assertNotIn("unverified_sources", payload)
         self.assertEqual(payload["verified_claims"][0]["claim_id"], self.claim_id)
 
@@ -128,9 +128,34 @@ class WriterTests(TestCase):
         revision = self.writer.write_job(self.job)
         self.job.refresh_from_db()
         self.assertEqual(self.job.current_stage, ContentJob.Stage.REVIEWING)
-        self.assertEqual(revision.output_data["draft"], self.draft)
+        saved_draft = revision.output_data["draft"]
+        for original_block, saved_block in zip(self.draft["blocks"], saved_draft["blocks"], strict=True):
+            for original, saved in zip(original_block["paragraphs"], saved_block["paragraphs"], strict=True):
+                expected_numbers = [1] if original["claim_ids"] else []
+                self.assertEqual(saved, {**original, "citation_numbers": expected_numbers})
         self.assertEqual([s["source_id"] for s in revision.output_data["citations"]], ["S1"])
-        self.assertEqual([s["source_id"] for s in revision.output_data["further_reading"]], ["S2"])
+        self.assertEqual(revision.output_data["citations"][0]["number"], 1)
+        self.assertEqual(revision.output_data["further_reading"], [])
+        article_text = revision.output_data["article_text"]
+        self.assertIn("سوال باز اطلاعات بیشتری می‌دهد. [1]", article_text)
+        self.assertIn("[1] منبع تاییدشده", article_text)
+        self.assertIn("https://example.com/verified", article_text)
+        self.assertNotIn("https://example.com/reading", article_text)
+        self.assertNotIn("مطالعه بیشتر", article_text)
+        self.assertNotIn("citation_numbers", self.draft["blocks"][1]["paragraphs"][0])
+
+    def test_same_claim_in_multiple_paragraphs_reuses_citation_number(self):
+        draft = deepcopy(self.draft)
+        draft["blocks"][1]["paragraphs"][1] = {
+            "text": "سوال باز را تمرین کنید.", "kind": "verified_claim",
+            "claim_ids": [self.claim_id],
+        }
+        self.writer.generate = Mock(return_value=draft)
+        output = self.writer.write_job(self.job).output_data
+        paragraphs = output["draft"]["blocks"][1]["paragraphs"]
+        self.assertEqual([p["citation_numbers"] for p in paragraphs], [[1], [1]])
+        self.assertEqual(len(output["citations"]), 1)
+        self.assertIn("سوال باز را تمرین کنید. [1]", output["article_text"])
 
     def test_invalid_write_does_not_save_or_advance(self):
         draft = deepcopy(self.draft)

@@ -5,6 +5,7 @@ import json
 from django.db import transaction
 
 from content_agent.models import ContentAnalysis, ContentJob, ContentJobRevision
+from content_agent.services.citation_service import CitationService
 from content_agent.services.gapgpt_client import GapGPTClient
 
 
@@ -173,14 +174,16 @@ independent SEO package; that is handled in a later stage.
         # Reading links are never supplied as factual evidence to the model.
         reading = []
         seen = set(citation_urls.values())
-        for item in verified.get("further_reading", []) + verified.get("unverified_sources", []):
+        for item in verified.get("further_reading", []):
+            source_id = item["source_id"]
+            if source_id not in source_map:
+                raise ValueError("Unknown further-reading source.")
             url = item["url"]
             if url not in seen:
                 reading.append({
-                    "source_id": item["source_id"],
-                    "title": source_map[item["source_id"]]["title"],
+                    "source_id": source_id,
+                    "title": source_map[source_id]["title"],
                     "url": url,
-                    "verification": "not_independently_verified",
                 })
                 seen.add(url)
 
@@ -280,15 +283,22 @@ independent SEO package; that is handled in a later stage.
         draft = self.generate(payload)
         allowed = {item["claim_id"] for item in payload["verified_claims"]}
         used_claims = self.validate_draft(draft, allowed)
-        claim_sources = {
-            item["claim_id"]: {e["source_id"] for e in item["evidence"]}
-            for item in payload["verified_claims"]
-        }
-        used_sources = set().union(*(claim_sources[c] for c in used_claims))
+        citation_service = CitationService()
+        draft, citations = citation_service.attach_citations(
+            draft,
+            payload["verified_claims"],
+            citation_map,
+        )
+        article_text = citation_service.build_article_text(
+            draft,
+            citations,
+            reading,
+        )
         output = {
             "draft": draft,
+            "article_text": article_text,
             "verified_claim_ids": sorted(used_claims),
-            "citations": [citation_map[s] for s in sorted(used_sources)],
+            "citations": citations,
             "further_reading": reading,
         }
 

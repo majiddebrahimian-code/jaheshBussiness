@@ -68,6 +68,7 @@ class SourceVerifier:
     MAX_BYTES = 2_000_000
     MAX_TEXT_CHARS = 30_000
     MAX_REDIRECTS = 3
+    CACHE_VERSION = 5
     MIN_TEXT_CHARS = 300
 
     def __init__(self, client=None):
@@ -84,6 +85,24 @@ class SourceVerifier:
             "",
             "",
         ))
+
+    @staticmethod
+    def is_public_reading_url(url):
+        """Syntactic safety check only; no DNS lookup or page request."""
+        try:
+            parts = urlsplit(url)
+            host = parts.hostname
+            port = parts.port
+            if parts.scheme not in {"http", "https"} or not host:
+                return False
+            if parts.username or parts.password or any(c.isspace() for c in url):
+                return False
+            try:
+                return ipaddress.ip_address(host).is_global
+            except ValueError:
+                return "." in host and host.lower() != "localhost"
+        except (TypeError, ValueError):
+            return False
 
     @staticmethod
     def get_claims(report, source_id):
@@ -263,17 +282,30 @@ class SourceVerifier:
             ResearchSource.objects.filter(pk=source.pk, job=locked_job).update(
                 verification_status=result["status"],
                 notes=json.dumps({
-                    "cache_version": 1,
+                    "cache_version": SourceVerifier.CACHE_VERSION,
                     "source_id": result["source_id"],
                     "final_url": result.get("final_url"),
                     "reason": result["reason"],
+                    "reading_unavailable": result.get("reading_unavailable", False),
                     "claims": result["claims"],
                 }, ensure_ascii=False),
                 accessed_at=timezone.now(),
             )
 
+    @staticmethod
+    def _build_further_reading(citation_sources, non_citation_sources):
+        """Keep public research links not used as citations, without another request."""
+        seen = {item["url"] for item in citation_sources}
+        reading = []
+        for item in non_citation_sources:
+            if item["url"] in seen:
+                continue
+            reading.append({"source_id": item["source_id"], "url": item["url"]})
+            seen.add(item["url"])
+        return reading
+
     def verify_job(self, job):
-        """Advance with supported claims; keep inaccessible pages out of citations and reading links."""
+        """Advance with supported claims; keep other public research links for further reading."""
         existing = ContentJobRevision.objects.filter(
             job=job, stage=ContentJob.Stage.VERIFYING_SOURCES, iteration=1
         ).first()
@@ -300,6 +332,7 @@ class SourceVerifier:
         results = []
         verified_claim_ids = set()
         temporary_failures = []
+        non_citation_sources = []
 
         for source in report_sources:
             source_id = source["id"]
@@ -313,7 +346,7 @@ class SourceVerifier:
             except (TypeError, ValueError):
                 cached = {}
             if (isinstance(cached, dict)
-                    and cached.get("cache_version") in (1, 2)
+                    and cached.get("cache_version") == self.CACHE_VERSION
                     and cached.get("source_id") == source_id
                     and stored.verification_status in (
                         ResearchSource.VerificationStatus.VERIFIED,
@@ -327,6 +360,8 @@ class SourceVerifier:
                     "claims": cached["claims"],
                     "final_url": cached.get("final_url"),
                 })
+                if stored.verification_status == ResearchSource.VerificationStatus.REJECTED:
+                    non_citation_sources.append({"source_id": source_id, "url": stored.url})
                 if stored.verification_status == ResearchSource.VerificationStatus.VERIFIED:
                     verified_claim_ids.update(
                         item["claim_id"] for item in cached["claims"]
@@ -343,7 +378,10 @@ class SourceVerifier:
                     "status": ResearchSource.VerificationStatus.REJECTED,
                     "reason": str(exc),
                     "claims": [],
+                    "reading_unavailable": str(exc) in {"Source returned HTTP 404.", "Source returned HTTP 410."},
                 }
+                if self.is_public_reading_url(stored.url):
+                    non_citation_sources.append({"source_id": source_id, "url": stored.url})
                 self._save_source_result(job, stored, result)
                 results.append(result)
                 continue
@@ -353,12 +391,14 @@ class SourceVerifier:
                     "url": stored.url,
                     "error": str(exc),
                 })
+                non_citation_sources.append({"source_id": source_id, "url": stored.url})
                 continue
 
             # A failed AI call is retried; completed sources are already cached.
             try:
                 evidence = self.verify_evidence(source, report, page["text"])
             except EvidenceVerificationError as exc:
+                non_citation_sources.append({"source_id": source_id, "url": stored.url})
                 temporary_failures.append({
                     "source_id": source_id,
                     "url": stored.url,
@@ -372,7 +412,10 @@ class SourceVerifier:
                 if supported else ResearchSource.VerificationStatus.REJECTED
             )
             if supported:
-                verified_claim_ids.update(item["claim_id"] for item in claims)
+                verified_claim_ids.update(
+                    item["claim_id"] for item in claims
+                    if item["verdict"] == "supported"
+                )
             result = {
                 "source_id": source_id,
                 "url": stored.url,
@@ -383,6 +426,8 @@ class SourceVerifier:
             }
             self._save_source_result(job, stored, result)
             results.append(result)
+            if not supported:
+                non_citation_sources.append({"source_id": source_id, "url": stored.url})
 
         if not verified_claim_ids:
             details = "; ".join(
@@ -399,11 +444,9 @@ class SourceVerifier:
             if any(claim["verdict"] == "supported" for claim in result["claims"])
         ]
 
-        # A URL proposed by the Researcher, or a successful DNS lookup, does
-        # not independently prove that the exact page exists and is relevant.
-        # Do not duplicate citations or publish unconfirmed URLs as reading links.
-        # A future independent page-discovery check can populate this list.
-        further_reading = []
+        # Reading links are never evidence. Do not fetch them again or ask AI to
+        # recheck relevance; exclude any URL already used as a citation.
+        further_reading = self._build_further_reading(citation_sources, non_citation_sources)
 
         with transaction.atomic():
             locked_job = ContentJob.objects.select_for_update().get(pk=job.pk)
