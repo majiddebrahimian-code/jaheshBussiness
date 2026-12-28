@@ -1,15 +1,21 @@
+from django.conf import settings
 from django.db import transaction
 
-from content_agent.models import ContentAnalysis, ContentJob
+from content_agent.models import ContentAnalysis, ContentJob, ContentJobRevision
+from content_agent.services.article_reviewer import ArticleReviewer
 from content_agent.services.collector import Collector
 from content_agent.services.researcher import Researcher
 from content_agent.services.source_verifier import SourceVerifier
+from content_agent.services.writer import Writer
 
 
 class ContentOrchestrator:
-    """Coordinate collection, research, and source verification."""
+    """Coordinate the content generation pipeline."""
 
-    def run(self, account, research_limit=10):
+    def run(
+        self, account, research_limit=10, article_limit=None,
+        writer_model=None, reviewer_model=None, max_review_rounds=None,
+    ):
         collection_result = Collector().collect(account)
         research_result = self.process_pending_research(
             account=account,
@@ -19,10 +25,18 @@ class ContentOrchestrator:
             account=account,
             limit=research_limit,
         )
+        article_result = self.process_pending_articles(
+            account=account,
+            limit=research_limit if article_limit is None else article_limit,
+            writer_model=writer_model,
+            reviewer_model=reviewer_model,
+            max_review_rounds=max_review_rounds,
+        )
         return {
             "collection": collection_result,
             "research": research_result,
             "verification": verification_result,
+            "articles": article_result,
         }
 
     def process_pending_research(self, account=None, limit=10):
@@ -155,3 +169,154 @@ class ContentOrchestrator:
                 job.save(update_fields=["status", "error_message", "updated_at"])
 
         return "completed"
+
+    @staticmethod
+    def _article_options(writer_model=None, reviewer_model=None, max_review_rounds=None):
+        if max_review_rounds is None:
+            max_review_rounds = getattr(
+                settings, "CONTENT_ARTICLE_REVIEW_MAX_ROUNDS", 2
+            )
+        if (
+            not isinstance(max_review_rounds, int)
+            or isinstance(max_review_rounds, bool)
+            or max_review_rounds < 1
+        ):
+            raise ValueError("max_review_rounds must be a positive integer.")
+        if writer_model is None:
+            writer_model = getattr(settings, "CONTENT_ARTICLE_WRITER_MODEL", None)
+        if reviewer_model is None:
+            reviewer_model = getattr(settings, "CONTENT_ARTICLE_REVIEWER_MODEL", None)
+        return writer_model, reviewer_model, max_review_rounds
+
+    def process_pending_articles(
+        self, account=None, limit=10, writer_model=None, reviewer_model=None,
+        max_review_rounds=None,
+    ):
+        """Process pending writing/review jobs, including interrupted iterations."""
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+            raise ValueError("limit must be a positive integer.")
+        writer_model, reviewer_model, max_review_rounds = self._article_options(
+            writer_model, reviewer_model, max_review_rounds
+        )
+        jobs = ContentJob.objects.filter(
+            status=ContentJob.Status.PENDING,
+            current_stage__in=[ContentJob.Stage.WRITING, ContentJob.Stage.REVIEWING],
+        )
+        if account is not None:
+            jobs = jobs.filter(source_post__account=account)
+        job_ids = list(
+            jobs.order_by("updated_at", "pk").values_list("pk", flat=True)[:limit]
+        )
+        result = {"selected": len(job_ids), "completed": 0, "skipped": 0, "failed": 0}
+        for job_id in job_ids:
+            outcome = self.process_article_job(
+                job_id, writer_model=writer_model, reviewer_model=reviewer_model,
+                max_review_rounds=max_review_rounds,
+            )
+            result[outcome] += 1
+        return result
+
+    @staticmethod
+    def _article_revision(job, stage, iteration=None):
+        revisions = ContentJobRevision.objects.filter(job=job, stage=stage)
+        if iteration is not None:
+            return revisions.filter(iteration=iteration).first()
+        return revisions.order_by("-iteration").first()
+
+    @staticmethod
+    def _release_article_job(job_id, error=""):
+        with transaction.atomic():
+            job = ContentJob.objects.select_for_update().get(pk=job_id)
+            if job.status == ContentJob.Status.PROCESSING:
+                job.status = ContentJob.Status.PENDING
+                job.error_message = error
+                job.save(update_fields=["status", "error_message", "updated_at"])
+
+    def _advance_article_to_seo(self, job_id, iteration):
+        """Advance only after the latest writing has its persisted review."""
+        with transaction.atomic():
+            job = ContentJob.objects.select_for_update().get(pk=job_id)
+            if (
+                job.status != ContentJob.Status.PROCESSING
+                or job.current_stage != ContentJob.Stage.REVIEWING
+            ):
+                raise ValueError("Job is not processing an article review.")
+            writing = self._article_revision(job, ContentJob.Stage.WRITING)
+            review = self._article_revision(job, ContentJob.Stage.REVIEWING, iteration)
+            if not writing or writing.iteration != iteration or not review:
+                raise ValueError("Latest article writing/review pair is incomplete.")
+            job.current_stage = ContentJob.Stage.SEO
+            job.status = ContentJob.Status.PENDING
+            job.error_message = ""
+            job.save(update_fields=[
+                "current_stage", "status", "error_message", "updated_at",
+            ])
+
+    def process_article_job(
+        self, job_id, writer_model=None, reviewer_model=None, max_review_rounds=None,
+    ):
+        """Run a bounded write/review loop; always send a valid final draft to SEO."""
+        writer_model, reviewer_model, max_review_rounds = self._article_options(
+            writer_model, reviewer_model, max_review_rounds
+        )
+        with transaction.atomic():
+            job = ContentJob.objects.select_for_update().get(pk=job_id)
+            if (
+                job.status != ContentJob.Status.PENDING
+                or job.current_stage not in [
+                    ContentJob.Stage.WRITING, ContentJob.Stage.REVIEWING,
+                ]
+            ):
+                return "skipped"
+            job.status = ContentJob.Status.PROCESSING
+            job.error_message = ""
+            job.save(update_fields=["status", "error_message", "updated_at"])
+
+        try:
+            writer = Writer()
+            reviewer = ArticleReviewer()
+            if job.current_stage == ContentJob.Stage.WRITING:
+                initial = writer.write_job(job, model=writer_model)
+                job.refresh_from_db(fields=["current_stage"])
+                # Recover an already-persisted initial draft whose stage did not advance.
+                if job.current_stage == ContentJob.Stage.WRITING:
+                    if initial.iteration != 1:
+                        raise ValueError("Initial writing revision must have iteration 1.")
+                    updated = ContentJob.objects.filter(
+                        pk=job.pk, status=ContentJob.Status.PROCESSING,
+                        current_stage=ContentJob.Stage.WRITING,
+                    ).update(current_stage=ContentJob.Stage.REVIEWING)
+                    if updated != 1:
+                        raise ValueError("Job stage changed during initial writing recovery.")
+                    job.current_stage = ContentJob.Stage.REVIEWING
+
+            while True:
+                writing = self._article_revision(job, ContentJob.Stage.WRITING)
+                if writing is None or writing.iteration < 1:
+                    raise ValueError("Writing revision is missing for article review.")
+                iteration = writing.iteration
+                latest_review = self._article_revision(job, ContentJob.Stage.REVIEWING)
+                if latest_review and latest_review.iteration > iteration:
+                    raise ValueError("Article review exists without a matching writing revision.")
+                review = self._article_revision(job, ContentJob.Stage.REVIEWING, iteration)
+                if review is None:
+                    # An interrupted rewrite beyond the configured bound must not
+                    # silently produce an extra model call.
+                    if iteration > max_review_rounds:
+                        raise ValueError("Existing writing exceeds the configured review limit.")
+                    review = reviewer.review_job(
+                        job, iteration=iteration, model=reviewer_model
+                    )
+                output = review.output_data
+                if not isinstance(output, dict) or type(output.get("approved")) is not bool:
+                    raise ValueError("Article review has no valid approval decision.")
+                if output["approved"] or iteration >= max_review_rounds:
+                    self._advance_article_to_seo(job.pk, iteration)
+                    return "completed"
+                writer.revise_job(
+                    job, iteration=iteration + 1, model=writer_model
+                )
+                job.refresh_from_db(fields=["current_stage"])
+        except Exception as exc:
+            self._release_article_job(job_id, str(exc))
+            return "failed"
