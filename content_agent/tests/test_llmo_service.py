@@ -140,7 +140,15 @@ class LLMOServiceTests(TestCase):
                     "reason": "این بخش یک روش مشخص را با توضیح مستقل بیان می‌کند.",
                 }
             ],
-            "optimization_suggestions": ["در صورت افزودن مثال واقعی، منبع آن ارائه شود."],
+            "identified_gaps": ["عنوان بخش می‌توانست دقیق‌تر باشد."],
+            "applied_changes": [
+                {
+                    "location": "بخش دوم، عنوان",
+                    "change": "عنوان برای بیان دقیق‌تر موضوع بخش روشن‌تر شد.",
+                }
+            ],
+            "no_change_reason": None,
+            "optimization_suggestions": ["برای افزودن مثال واقعی، منبع معتبر لازم است."],
             "warnings": ["شواهد مقاله برای تعمیم نتایج محدود است."],
         }
 
@@ -152,9 +160,9 @@ class LLMOServiceTests(TestCase):
             } if value is None else value,
             ensure_ascii=False,
         )
-        self.client.chat.return_value.choices = [
-            Mock(message=Mock(content=content))
-        ]
+        response = Mock(choices=[Mock(message=Mock(content=content))])
+        self.client.chat.return_value = response
+        return response
 
     def llmo_revisions(self):
         return self.job.revisions.filter(stage=ContentJob.Stage.LLMO)
@@ -278,7 +286,9 @@ class LLMOServiceTests(TestCase):
 
     def test_validate_report_accepts_grounded_report(self):
         article = self.optimized_article()
-        clean = self.service.validate_report(self.report(), article)
+        clean = self.service.validate_report(
+            self.report(), article, original_article=self.article
+        )
         self.assertEqual(clean["llmo_score"], 88)
         self.assertEqual(clean["key_entities"], ["مذاکره", "پرسش باز"])
 
@@ -286,19 +296,72 @@ class LLMOServiceTests(TestCase):
         report = self.report()
         report["llmo_score"] = True
         with self.assertRaisesMessage(ValueError, "integer from 0 to 100"):
-            self.service.validate_report(report, self.optimized_article())
+            self.service.validate_report(
+                report, self.optimized_article(), original_article=self.article
+            )
 
     def test_validate_report_rejects_heading_not_in_article(self):
         report = self.report()
         report["extractable_sections"][0]["heading"] = "بخش ساختگی"
         with self.assertRaisesMessage(ValueError, "heading not in the article"):
-            self.service.validate_report(report, self.optimized_article())
+            self.service.validate_report(
+                report, self.optimized_article(), original_article=self.article
+            )
 
     def test_validate_report_rejects_empty_direct_answer(self):
         report = self.report()
         report["direct_answer"] = " "
         with self.assertRaisesMessage(ValueError, "direct_answer"):
-            self.service.validate_report(report, self.optimized_article())
+            self.service.validate_report(
+                report, self.optimized_article(), original_article=self.article
+            )
+
+    def unchanged_report(self):
+        report = self.report()
+        report["extractable_sections"][0]["heading"] = self.article["blocks"][1]["heading"]
+        report["identified_gaps"] = []
+        report["applied_changes"] = []
+        report["no_change_reason"] = (
+            "مقاله از ابتدا پاسخ محوری، اصطلاحات اصلی و ساختار بخش‌های روشنی دارد؛ "
+            "تغییر متنی معناداری لازم نبود."
+        )
+        return report
+
+    def test_validate_report_accepts_unchanged_article_with_reason(self):
+        clean = self.service.validate_report(
+            self.unchanged_report(),
+            self.article,
+            original_article=self.article,
+        )
+        self.assertEqual(clean["applied_changes"], [])
+        self.assertTrue(clean["no_change_reason"])
+
+    def test_validate_report_rejects_unchanged_article_without_reason(self):
+        report = self.unchanged_report()
+        report["no_change_reason"] = None
+        with self.assertRaisesMessage(ValueError, "no_change_reason"):
+            self.service.validate_report(
+                report, self.article, original_article=self.article
+            )
+
+    def test_validate_report_rejects_unreported_article_change(self):
+        report = self.unchanged_report()
+        # The article heading changes in optimized_article; remove extractable
+        # section references so this test isolates the applied_changes contract.
+        report["extractable_sections"] = []
+        report["applied_changes"] = []
+        with self.assertRaisesMessage(ValueError, "applied_changes must describe"):
+            self.service.validate_report(
+                report, self.optimized_article(), original_article=self.article
+            )
+
+    def test_validate_report_rejects_false_no_change_reason_when_changed(self):
+        report = self.report()
+        report["no_change_reason"] = "نیازی به تغییر نبود."
+        with self.assertRaisesMessage(ValueError, "no_change_reason must be null"):
+            self.service.validate_report(
+                report, self.optimized_article(), original_article=self.article
+            )
 
     def test_generate_passes_llmo_agent_and_requested_model(self):
         self.seo_revision()
@@ -331,6 +394,8 @@ class LLMOServiceTests(TestCase):
         self.assertEqual(revision.iteration, 1)
         self.assertEqual(revision.output_data["llmo_status"], "optimized")
         self.assertEqual(revision.output_data["llmo_report"]["llmo_score"], 88)
+        self.assertTrue(revision.output_data["article_changed"])
+        self.assertTrue(revision.output_data["validation"]["article_changed"])
         self.assertEqual(revision.output_data["article_text"], "Rendered LLMO article")
         self.assertEqual(revision.output_data["source_seo_iteration"], seo.iteration)
         self.assertEqual(self.job.current_stage, ContentJob.Stage.BANNER)
@@ -351,6 +416,25 @@ class LLMOServiceTests(TestCase):
             revision.output_data["optimized_article"]["blocks"][1]["paragraphs"][0]["citation_numbers"],
             [1],
         )
+
+    def test_optimize_job_accepts_unchanged_article_and_records_reason(self):
+        self.seo_revision()
+        self.response({
+            "optimized_article": deepcopy(self.article),
+            "llmo_report": self.unchanged_report(),
+        })
+        with patch(
+            "content_agent.services.llmo_service.CitationService.build_article_text",
+            return_value="Original SEO article",
+        ):
+            revision = self.service.optimize_job(self.job)
+
+        self.assertEqual(revision.output_data["llmo_status"], "optimized")
+        self.assertFalse(revision.output_data["article_changed"])
+        self.assertFalse(revision.output_data["validation"]["article_changed"])
+        self.assertEqual(revision.output_data["optimized_article"], self.article)
+        self.assertTrue(revision.output_data["llmo_report"]["no_change_reason"])
+        self.assertEqual(revision.output_data["llmo_report"]["applied_changes"], [])
 
     def test_optimize_job_falls_back_when_model_returns_invalid_article(self):
         self.seo_revision()
@@ -426,5 +510,58 @@ class LLMOServiceTests(TestCase):
         self.assertFalse(self.llmo_revisions().exists())
         self.assertEqual(self.job.current_stage, ContentJob.Stage.LLMO)
 
+    def test_retry_first_attempt_succeeds_without_second_call(self):
+        self.seo_revision()
+        self.response()
+        with patch(
+            "content_agent.services.llmo_service.CitationService.build_article_text",
+            return_value="Rendered article",
+        ):
+            revision = self.service.optimize_job(self.job)
+        self.assertEqual(self.client.chat.call_count, 1)
+        self.assertEqual(revision.output_data["validation"]["attempts"], 1)
+        self.assertEqual(revision.output_data["llmo_status"], "optimized")
+        self.assertEqual(self.llmo_revisions().count(), 1)
 
+    def test_retry_invalid_first_response_then_valid_second_response(self):
+        self.seo_revision()
+        invalid = self.optimized_article()
+        invalid["blocks"][1]["paragraphs"][0]["citation_numbers"] = []
+        valid_response = self.response()
+        invalid_response = self.response({
+            "optimized_article": invalid,
+            "llmo_report": self.report(),
+        })
+        self.client.chat.side_effect = [invalid_response, valid_response]
+        with patch(
+            "content_agent.services.llmo_service.CitationService.build_article_text",
+            return_value="Rendered article",
+        ):
+            revision = self.service.optimize_job(self.job)
+        self.job.refresh_from_db()
+        self.assertEqual(self.client.chat.call_count, 2)
+        self.assertEqual(revision.output_data["validation"]["attempts"], 2)
+        self.assertTrue(revision.output_data["validation"]["passed"])
+        self.assertEqual(revision.output_data["llmo_status"], "optimized")
+        self.assertEqual(revision.output_data["optimized_article"], self.optimized_article())
+        self.assertEqual(self.llmo_revisions().count(), 1)
+        self.assertEqual(self.job.current_stage, ContentJob.Stage.BANNER)
 
+    def test_retry_both_attempts_fail_and_preserve_original(self):
+        self.seo_revision()
+        self.client.chat.side_effect = [RuntimeError("first failure"), RuntimeError("second failure")]
+        with patch(
+            "content_agent.services.llmo_service.CitationService.build_article_text",
+            return_value="Original SEO article",
+        ):
+            revision = self.service.optimize_job(self.job)
+        self.job.refresh_from_db()
+        self.assertEqual(self.client.chat.call_count, 2)
+        self.assertEqual(revision.output_data["validation"]["attempts"], 2)
+        self.assertFalse(revision.output_data["validation"]["passed"])
+        self.assertIn("second failure", revision.output_data["validation"]["warnings"][0])
+        self.assertEqual(revision.output_data["llmo_status"], "fallback")
+        self.assertFalse(revision.output_data["article_changed"])
+        self.assertEqual(revision.output_data["optimized_article"], self.article)
+        self.assertEqual(self.llmo_revisions().count(), 1)
+        self.assertEqual(self.job.current_stage, ContentJob.Stage.BANNER)

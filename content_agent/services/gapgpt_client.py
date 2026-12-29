@@ -13,6 +13,7 @@ class GapGPTClient:
         "writer": "GAPGPT_WRITER_MODEL",
         "reviewer": "GAPGPT_REVIEWER_MODEL",
         "seo": "GAPGPT_SEO_MODEL",
+        "llmo": "GAPGPT_LLMO_MODEL",
     }
 
     def __init__(self):

@@ -82,12 +82,29 @@ class BlogDashboardTests(TestCase):
 
         website_group, _ = Group.objects.get_or_create(name="website_access")
         self.user.groups.add(website_group)
-        self.assertEqual(self.client.get(url).status_code, 200)
+        get_response = self.client.get(url)
+        self.assertEqual(get_response.status_code, 200)
 
-        response = self.client.post(
-            url,
-            {"footer_email": "site@example.com", "video_intro_body": "Introduction"},
-        )
+        # A browser submits the form's populated default fields as well.
+        form = get_response.context["form"]
+        post_data = {}
+        for name, field in form.fields.items():
+            value = form[name].value()
+            if value is not None and not field.disabled:
+                post_data[name] = value
+
+        post_data.update({
+            "footer_email": "site@example.com",
+            "video_intro_body": "Introduction",
+        })
+        response = self.client.post(url, post_data)
+        if response.status_code != 302:
+            bound_form = response.context.get("form") if response.context else None
+            self.fail(
+                f"Website settings POST returned HTTP {response.status_code} "
+                f"instead of 302. Form errors: "
+                f"{bound_form.errors.as_json() if bound_form is not None else 'No form in response context'}"
+            )
         self.assertRedirects(response, url)
         self.assertTrue(SiteSetting.objects.filter(footer_email="site@example.com").exists())
         self.assertTrue(AuditLog.objects.filter(action="website.settings.created").exists())

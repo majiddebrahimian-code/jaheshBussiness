@@ -450,6 +450,16 @@ class ContentOrchestrator:
 
         try:
             revision = LLMOService().optimize_job(job, model=model)
+            # Do not trust a mock-like or incomplete return value from the service.
+            # A real persisted revision must be returned before advancing the job.
+            if not isinstance(revision, ContentJobRevision) or revision.pk is None:
+                raise ValueError("LLMO revision was not persisted.")
+            if (
+                not isinstance(revision.iteration, int)
+                or isinstance(revision.iteration, bool)
+                or revision.iteration < 1
+            ):
+                raise ValueError("LLMO revision was not persisted.")
             with transaction.atomic():
                 locked_job = ContentJob.objects.select_for_update().get(pk=job_id)
                 if locked_job.status != ContentJob.Status.PROCESSING:
@@ -457,7 +467,7 @@ class ContentOrchestrator:
                 persisted = ContentJobRevision.objects.filter(
                     job=locked_job,
                     stage=ContentJob.Stage.LLMO,
-                    iteration=1,
+                    iteration=revision.iteration,
                     pk=revision.pk,
                 ).exists()
                 if not persisted:

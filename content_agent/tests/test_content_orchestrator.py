@@ -597,3 +597,29 @@ class ContentOrchestratorTests(TestCase):
              patch.object(self.orchestrator, "process_pending_llmo") as llmo:
             self.orchestrator.run(self.account, research_limit=7)
         llmo.assert_called_once_with(account=self.account, limit=7, model=None)
+
+    def test_llmo_accepts_second_iteration_after_fallback_retry(self):
+        self.job.current_stage = ContentJob.Stage.LLMO
+        self.job.save(update_fields=["current_stage"])
+        self.save_revision(
+            self.job, ContentJob.Stage.LLMO, 1,
+            {"llmo_status": "fallback", "optimized_article": {"title": "v1"}},
+        )
+
+        with patch("content_agent.services.content_orchestrator.LLMOService") as service:
+            def optimize(job, model=None):
+                revision = self.save_revision(
+                    job, ContentJob.Stage.LLMO, 2,
+                    {"llmo_status": "optimized", "optimized_article": {"title": "v2"}},
+                )
+                job.current_stage = ContentJob.Stage.BANNER
+                job.save(update_fields=["current_stage"])
+                return revision
+
+            service.return_value.optimize_job.side_effect = optimize
+            self.assertEqual(self.orchestrator.process_llmo_job(self.job.pk), "completed")
+
+        self.assert_state(ContentJob.Stage.BANNER, error="")
+        self.assertEqual(
+            self.job.revisions.filter(stage=ContentJob.Stage.LLMO).count(), 2
+        )

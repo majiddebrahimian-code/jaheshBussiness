@@ -13,6 +13,7 @@ from content_agent.services.gapgpt_client import GapGPTClient
 
 class LLMOService:
     MAX_TOKENS = 8500
+    MAX_ATTEMPTS = 2
 
     def __init__(self, client=None):
         self.client = client if client is not None else GapGPTClient()
@@ -170,7 +171,7 @@ class LLMOService:
         return article
 
     @classmethod
-    def validate_report(cls, report, article):
+    def validate_report(cls, report, article, original_article=None):
         if not isinstance(report, dict):
             raise ValueError("LLMO report must be an object.")
 
@@ -227,10 +228,66 @@ class LLMOService:
                 ),
             })
 
+        identified_gaps = report.get("identified_gaps")
+        applied_changes = report.get("applied_changes")
+        no_change_reason = report.get("no_change_reason")
         suggestions = report.get("optimization_suggestions")
         warnings = report.get("warnings")
-        if not isinstance(suggestions, list) or not isinstance(warnings, list):
-            raise ValueError("LLMO suggestions and warnings must be lists.")
+
+        for field_name, value in (
+            ("identified_gaps", identified_gaps),
+            ("applied_changes", applied_changes),
+            ("optimization_suggestions", suggestions),
+            ("warnings", warnings),
+        ):
+            if not isinstance(value, list):
+                raise ValueError(f"{field_name} must be a list.")
+
+        clean_changes = []
+        for item in applied_changes:
+            if not isinstance(item, dict):
+                raise ValueError("Each applied change must be an object.")
+            clean_changes.append({
+                "location": cls._nonempty_string(
+                    item.get("location"), "applied change location", 300
+                ),
+                "change": cls._nonempty_string(
+                    item.get("change"), "applied change description", 600
+                ),
+            })
+
+        clean_gaps = [
+            cls._nonempty_string(item, "identified gap", 600)
+            for item in identified_gaps
+        ]
+
+        if original_article is not None:
+            article_changed = article != original_article
+            if article_changed:
+                if not clean_changes:
+                    raise ValueError(
+                        "applied_changes must describe every non-empty optimization result."
+                    )
+                if no_change_reason is not None:
+                    raise ValueError(
+                        "no_change_reason must be null when article changes were applied."
+                    )
+                clean_no_change_reason = None
+            else:
+                if clean_changes:
+                    raise ValueError(
+                        "applied_changes must be empty when the article is unchanged."
+                    )
+                clean_no_change_reason = cls._nonempty_string(
+                    no_change_reason, "no_change_reason", 800
+                )
+        else:
+            if no_change_reason is not None:
+                clean_no_change_reason = cls._nonempty_string(
+                    no_change_reason, "no_change_reason", 800
+                )
+            else:
+                clean_no_change_reason = None
 
         return {
             "llmo_score": score,
@@ -238,6 +295,9 @@ class LLMOService:
             "key_entities": clean_entities,
             "key_definitions": clean_definitions,
             "extractable_sections": clean_extractable,
+            "identified_gaps": clean_gaps,
+            "applied_changes": clean_changes,
+            "no_change_reason": clean_no_change_reason,
             "optimization_suggestions": [
                 cls._nonempty_string(item, "optimization suggestion", 600)
                 for item in suggestions
@@ -275,36 +335,69 @@ class LLMOService:
             "key_entities": [],
             "key_definitions": [],
             "extractable_sections": [],
+            "identified_gaps": [],
+            "applied_changes": [],
+            "no_change_reason": None,
             "optimization_suggestions": [],
             "warnings": [],
         }
 
     def optimize_job(self, job, model=None):
-        existing = self._revision(job, ContentJob.Stage.LLMO, 1)
-        if existing:
-            return existing
+        # A completed optimization is idempotent. A fallback can be retried only
+        # after an operator explicitly moves the job back to the LLMO stage.
+        latest_llmo = self._revision(job, ContentJob.Stage.LLMO)
+        if latest_llmo and (
+            latest_llmo.output_data.get("llmo_status") == "optimized"
+            or job.current_stage != ContentJob.Stage.LLMO
+        ):
+            return latest_llmo
+
         if job.current_stage != ContentJob.Stage.LLMO:
             raise ValueError("Job is not waiting for LLMO.")
+
+        expected_previous_id = latest_llmo.pk if latest_llmo else None
+        next_iteration = (latest_llmo.iteration + 1) if latest_llmo else 1
 
         payload, seo_revision = self.build_input(job)
         original_article = payload["article"]
 
-        try:
-            result = self.generate(payload, model=model)
-            optimized = self.validate_article(
-                result.get("optimized_article"), original_article
-            )
-            report = self.validate_report(result.get("llmo_report"), optimized)
-            llmo_status = "optimized"
-            validation = {"passed": True, "warnings": []}
-        except Exception as exc:
+        last_error = None
+
+        for attempt in range(self.MAX_ATTEMPTS):
+            try:
+                result = self.generate(payload, model=model)
+                optimized = self.validate_article(
+                    result.get("optimized_article"), original_article
+                )
+                report = self.validate_report(
+                    result.get("llmo_report"),
+                    optimized,
+                    original_article=original_article,
+                )
+                article_changed = optimized != original_article
+                llmo_status = "optimized"
+                validation = {
+                    "passed": True,
+                    "warnings": [],
+                    "article_changed": article_changed,
+                    "attempts": attempt + 1,
+                }
+                break
+            except Exception as exc:
+                last_error = exc
+        else:
             # LLMO is advisory: preserve the SEO article and continue the pipeline.
             optimized = deepcopy(original_article)
             report = self._fallback_report()
             llmo_status = "fallback"
+            article_changed = False
             validation = {
                 "passed": False,
-                "warnings": [f"LLMO output rejected: {type(exc).__name__}: {exc}"],
+                "warnings": [
+                    f"LLMO output rejected: {type(last_error).__name__}: {last_error}"
+                ],
+                "article_changed": False,
+                "attempts": self.MAX_ATTEMPTS,
             }
 
         source = seo_revision.output_data
@@ -316,6 +409,7 @@ class LLMOService:
             ),
             "llmo_report": report,
             "llmo_status": llmo_status,
+            "article_changed": article_changed,
             "validation": validation,
             "seo_report": source["seo_report"],
             "verified_claim_ids": source["verified_claim_ids"],
@@ -325,9 +419,18 @@ class LLMOService:
 
         with transaction.atomic():
             locked_job = ContentJob.objects.select_for_update().get(pk=job.pk)
-            existing = self._revision(locked_job, ContentJob.Stage.LLMO, 1)
-            if existing:
-                return existing
+            latest_locked_llmo = self._revision(locked_job, ContentJob.Stage.LLMO)
+
+            # Do not overwrite or race with another LLMO execution.
+            latest_locked_id = latest_locked_llmo.pk if latest_locked_llmo else None
+            if latest_locked_id != expected_previous_id:
+                if (
+                    latest_locked_llmo
+                    and latest_locked_llmo.output_data.get("llmo_status") == "optimized"
+                ):
+                    return latest_locked_llmo
+                raise ValueError("LLMO revision changed during optimization.")
+
             if locked_job.current_stage != ContentJob.Stage.LLMO:
                 raise ValueError("Job stage changed during LLMO.")
 
@@ -338,7 +441,7 @@ class LLMOService:
             revision = ContentJobRevision.objects.create(
                 job=locked_job,
                 stage=ContentJob.Stage.LLMO,
-                iteration=1,
+                iteration=next_iteration,
                 output_data=output,
             )
             locked_job.current_stage = ContentJob.Stage.BANNER
