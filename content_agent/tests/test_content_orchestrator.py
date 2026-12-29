@@ -466,3 +466,134 @@ class ContentOrchestratorTests(TestCase):
              patch.object(self.orchestrator, "process_pending_seo") as seo:
             self.orchestrator.run(self.account, research_limit=7)
         seo.assert_called_once_with(account=self.account, limit=7, model=None)
+
+
+    def test_llmo_job_claims_and_releases_to_banner(self):
+        self.job.current_stage = ContentJob.Stage.LLMO
+        self.job.error_message = "old error"
+        self.job.save(update_fields=["current_stage", "error_message"])
+        with patch("content_agent.services.content_orchestrator.LLMOService") as service:
+            def optimize(job, model=None):
+                self.assertEqual(job.status, ContentJob.Status.PROCESSING)
+                self.assertEqual(job.error_message, "")
+                self.assertEqual(model, "llmo-model")
+                revision = self.save_revision(
+                    job, ContentJob.Stage.LLMO, 1,
+                    {"optimized_article": {"title": "optimized"}},
+                )
+                job.current_stage = ContentJob.Stage.BANNER
+                job.save(update_fields=["current_stage"])
+                return revision
+            service.return_value.optimize_job.side_effect = optimize
+            self.assertEqual(
+                self.orchestrator.process_llmo_job(self.job.pk, model="llmo-model"),
+                "completed",
+            )
+        self.assert_state(ContentJob.Stage.BANNER, error="")
+        service.return_value.optimize_job.assert_called_once()
+
+    @override_settings(CONTENT_LLMO_MODEL="configured-llmo")
+    def test_llmo_model_defaults_to_settings(self):
+        self.job.current_stage = ContentJob.Stage.LLMO
+        self.job.save(update_fields=["current_stage"])
+        with patch("content_agent.services.content_orchestrator.LLMOService") as service:
+            def optimize(job, model=None):
+                self.assertEqual(model, "configured-llmo")
+                return self.save_revision(job, ContentJob.Stage.LLMO, 1, {})
+            service.return_value.optimize_job.side_effect = optimize
+            self.assertEqual(self.orchestrator.process_llmo_job(self.job.pk), "completed")
+        self.assert_state(ContentJob.Stage.BANNER)
+
+    def test_llmo_failure_releases_job_and_preserves_error(self):
+        self.job.current_stage = ContentJob.Stage.LLMO
+        self.job.save(update_fields=["current_stage"])
+        with patch("content_agent.services.content_orchestrator.LLMOService") as service:
+            service.return_value.optimize_job.side_effect = RuntimeError("LLMO API failed")
+            self.assertEqual(self.orchestrator.process_llmo_job(self.job.pk), "failed")
+        self.assert_state(ContentJob.Stage.LLMO, error="LLMO API failed")
+        self.assertFalse(self.job.revisions.filter(stage=ContentJob.Stage.LLMO).exists())
+
+    def test_llmo_skips_wrong_stage_and_processing_jobs(self):
+        with patch("content_agent.services.content_orchestrator.LLMOService") as service:
+            self.assertEqual(self.orchestrator.process_llmo_job(self.job.pk), "skipped")
+            self.job.current_stage = ContentJob.Stage.LLMO
+            self.job.status = ContentJob.Status.PROCESSING
+            self.job.save(update_fields=["current_stage", "status"])
+            self.assertEqual(self.orchestrator.process_llmo_job(self.job.pk), "skipped")
+            self.job.status = ContentJob.Status.FAILED
+            self.job.save(update_fields=["status"])
+            self.assertEqual(self.orchestrator.process_llmo_job(self.job.pk), "skipped")
+            service.assert_not_called()
+
+    def test_llmo_recovers_existing_revision_without_duplicate(self):
+        self.job.current_stage = ContentJob.Stage.LLMO
+        self.job.save(update_fields=["current_stage"])
+        existing = self.save_revision(self.job, ContentJob.Stage.LLMO, 1, {"existing": True})
+        with patch("content_agent.services.content_orchestrator.LLMOService") as service:
+            service.return_value.optimize_job.return_value = existing
+            self.assertEqual(self.orchestrator.process_llmo_job(self.job.pk), "completed")
+        self.assert_state(ContentJob.Stage.BANNER)
+        self.assertEqual(self.job.revisions.filter(stage=ContentJob.Stage.LLMO).count(), 1)
+
+    def test_llmo_requires_persisted_revision(self):
+        self.job.current_stage = ContentJob.Stage.LLMO
+        self.job.save(update_fields=["current_stage"])
+        with patch("content_agent.services.content_orchestrator.LLMOService") as service:
+            service.return_value.optimize_job.return_value = Mock(pk=999999)
+            self.assertEqual(self.orchestrator.process_llmo_job(self.job.pk), "failed")
+        self.assert_state(ContentJob.Stage.LLMO, error="LLMO revision was not persisted")
+
+    def test_llmo_batch_filters_account_and_stage(self):
+        self.job.current_stage = ContentJob.Stage.LLMO
+        self.job.save(update_fields=["current_stage"])
+        other_account = SourceAccount.objects.create(username="llmo-other-account")
+        self.make_job(stage=ContentJob.Stage.LLMO, account=other_account)
+        self.make_job(stage=ContentJob.Stage.BANNER)
+        self.make_job(stage=ContentJob.Stage.LLMO, status=ContentJob.Status.PROCESSING)
+        with patch.object(self.orchestrator, "process_llmo_job", return_value="completed") as process:
+            result = self.orchestrator.process_pending_llmo(
+                account=self.account, limit=1, model="batch-llmo"
+            )
+        self.assertEqual(result, {"selected": 1, "completed": 1, "skipped": 0, "failed": 0})
+        process.assert_called_once_with(self.job.pk, model="batch-llmo")
+
+    def test_llmo_batch_continues_after_failure(self):
+        self.job.current_stage = ContentJob.Stage.LLMO
+        self.job.save(update_fields=["current_stage"])
+        second = self.make_job(stage=ContentJob.Stage.LLMO)
+        def process(job_id, model=None):
+            return "failed" if job_id == self.job.pk else "completed"
+        with patch.object(self.orchestrator, "process_llmo_job", side_effect=process):
+            result = self.orchestrator.process_pending_llmo(account=self.account, limit=10)
+        self.assertEqual(result, {"selected": 2, "completed": 1, "skipped": 0, "failed": 1})
+
+    def test_llmo_batch_rejects_invalid_limit(self):
+        for limit in (0, -1, True, 1.5, "2", None):
+            with self.subTest(limit=limit):
+                with self.assertRaisesRegex(ValueError, "positive integer"):
+                    self.orchestrator.process_pending_llmo(limit=limit)
+
+    def test_run_calls_llmo_after_seo_with_independent_options(self):
+        with patch("content_agent.services.content_orchestrator.Collector"), \
+             patch.object(self.orchestrator, "process_pending_research"), \
+             patch.object(self.orchestrator, "process_pending_source_verification"), \
+             patch.object(self.orchestrator, "process_pending_articles"), \
+             patch.object(self.orchestrator, "process_pending_seo") as seo, \
+             patch.object(self.orchestrator, "process_pending_llmo") as llmo:
+            result = self.orchestrator.run(
+                self.account, research_limit=3, seo_limit=5, seo_model="seo-model",
+                llmo_limit=6, llmo_model="llmo-model",
+            )
+        seo.assert_called_once_with(account=self.account, limit=5, model="seo-model")
+        llmo.assert_called_once_with(account=self.account, limit=6, model="llmo-model")
+        self.assertEqual(result["llmo"], llmo.return_value)
+
+    def test_run_defaults_llmo_limit_to_research_limit(self):
+        with patch("content_agent.services.content_orchestrator.Collector"), \
+             patch.object(self.orchestrator, "process_pending_research"), \
+             patch.object(self.orchestrator, "process_pending_source_verification"), \
+             patch.object(self.orchestrator, "process_pending_articles"), \
+             patch.object(self.orchestrator, "process_pending_seo"), \
+             patch.object(self.orchestrator, "process_pending_llmo") as llmo:
+            self.orchestrator.run(self.account, research_limit=7)
+        llmo.assert_called_once_with(account=self.account, limit=7, model=None)

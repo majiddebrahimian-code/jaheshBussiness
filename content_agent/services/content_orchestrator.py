@@ -8,6 +8,7 @@ from content_agent.services.researcher import Researcher
 from content_agent.services.seo_service import SEOService
 from content_agent.services.source_verifier import SourceVerifier
 from content_agent.services.writer import Writer
+from content_agent.services.llmo_service import LLMOService
 
 
 class ContentOrchestrator:
@@ -16,7 +17,7 @@ class ContentOrchestrator:
     def run(
         self, account, research_limit=10, article_limit=None,
         writer_model=None, reviewer_model=None, max_review_rounds=None,
-        seo_limit=None, seo_model=None,
+        seo_limit=None, seo_model=None, llmo_limit=None, llmo_model=None,
     ):
         collection_result = Collector().collect(account)
         research_result = self.process_pending_research(
@@ -39,12 +40,18 @@ class ContentOrchestrator:
             limit=research_limit if seo_limit is None else seo_limit,
             model=seo_model,
         )
+        llmo_result = self.process_pending_llmo(
+            account=account,
+            limit=research_limit if llmo_limit is None else llmo_limit,
+            model=llmo_model,
+        )
         return {
             "collection": collection_result,
             "research": research_result,
             "verification": verification_result,
             "articles": article_result,
             "seo": seo_result,
+            "llmo": llmo_result,
         }
 
     def process_pending_research(self, account=None, limit=10):
@@ -387,6 +394,79 @@ class ContentOrchestrator:
                     pk=revision.pk,
                 ).exists():
                     raise ValueError("SEO revision was not persisted.")
+                locked_job.status = ContentJob.Status.PENDING
+                locked_job.error_message = ""
+                locked_job.save(update_fields=[
+                    "current_stage", "status", "error_message", "updated_at",
+                ])
+        except Exception as exc:
+            with transaction.atomic():
+                locked_job = ContentJob.objects.select_for_update().get(pk=job_id)
+                if locked_job.status == ContentJob.Status.PROCESSING:
+                    locked_job.status = ContentJob.Status.PENDING
+                    locked_job.error_message = str(exc)
+                    locked_job.save(update_fields=[
+                        "status", "error_message", "updated_at",
+                    ])
+            return "failed"
+        return "completed"
+
+
+    def process_pending_llmo(self, account=None, limit=10, model=None):
+        """Process pending LLMO jobs for one account or all accounts."""
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+            raise ValueError("limit must be a positive integer.")
+        if model is None:
+            model = getattr(settings, "CONTENT_LLMO_MODEL", None)
+        jobs = ContentJob.objects.filter(
+            status=ContentJob.Status.PENDING,
+            current_stage=ContentJob.Stage.LLMO,
+        )
+        if account is not None:
+            jobs = jobs.filter(source_post__account=account)
+        job_ids = list(
+            jobs.order_by("updated_at", "pk").values_list("pk", flat=True)[:limit]
+        )
+        result = {"selected": len(job_ids), "completed": 0, "skipped": 0, "failed": 0}
+        for job_id in job_ids:
+            outcome = self.process_llmo_job(job_id, model=model)
+            result[outcome] += 1
+        return result
+
+    def process_llmo_job(self, job_id, model=None):
+        """Claim one LLMO job, optimize it, and safely advance it to BANNER."""
+        if model is None:
+            model = getattr(settings, "CONTENT_LLMO_MODEL", None)
+        with transaction.atomic():
+            job = ContentJob.objects.select_for_update().get(pk=job_id)
+            if (
+                job.status != ContentJob.Status.PENDING
+                or job.current_stage != ContentJob.Stage.LLMO
+            ):
+                return "skipped"
+            job.status = ContentJob.Status.PROCESSING
+            job.error_message = ""
+            job.save(update_fields=["status", "error_message", "updated_at"])
+
+        try:
+            revision = LLMOService().optimize_job(job, model=model)
+            with transaction.atomic():
+                locked_job = ContentJob.objects.select_for_update().get(pk=job_id)
+                if locked_job.status != ContentJob.Status.PROCESSING:
+                    raise ValueError("Job is no longer processing LLMO.")
+                persisted = ContentJobRevision.objects.filter(
+                    job=locked_job,
+                    stage=ContentJob.Stage.LLMO,
+                    iteration=1,
+                    pk=revision.pk,
+                ).exists()
+                if not persisted:
+                    raise ValueError("LLMO revision was not persisted.")
+                if locked_job.current_stage == ContentJob.Stage.LLMO:
+                    # Recover a saved LLMO revision if the service did not advance stage.
+                    locked_job.current_stage = ContentJob.Stage.BANNER
+                elif locked_job.current_stage != ContentJob.Stage.BANNER:
+                    raise ValueError("Unexpected job stage after LLMO.")
                 locked_job.status = ContentJob.Status.PENDING
                 locked_job.error_message = ""
                 locked_job.save(update_fields=[
