@@ -1,6 +1,7 @@
 """Optimize reviewed Persian articles while preserving evidence provenance."""
 
 import json
+import re
 from copy import deepcopy
 import unicodedata
 from pathlib import Path
@@ -70,6 +71,49 @@ class SEOService:
                 ):
                     raise ValueError("Slug must contain Persian letters, digits and hyphens only.")
         return value
+
+    @classmethod
+    def _normalize_slug(cls, value):
+        """Return a canonical Persian slug, or None when unusable."""
+        if not isinstance(value, str) or not value.strip():
+            return None
+        value = unicodedata.normalize("NFC", value).translate(str.maketrans({
+            "ي": "ی", "ى": "ی", "ك": "ک",
+            **dict(zip("۰۱۲۳۴۵۶۷۸۹", "0123456789")),
+            **dict(zip("٠١٢٣٤٥٦٧٨٩", "0123456789")),
+        }))
+        # Reject foreign letters instead of silently transliterating them.
+        if any(unicodedata.category(c).startswith("L") and not 0x0600 <= ord(c) <= 0x06FF for c in value):
+            return None
+        value = "".join(
+            c if (0x0600 <= ord(c) <= 0x06FF and unicodedata.category(c).startswith("L"))
+            or (c.isascii() and c.isdigit()) else " " for c in value
+        )
+        value = re.sub(r"\s+", "-", value.strip()).strip("-")
+        if not value:
+            return None
+        limit = cls.META_LIMITS["slug"]
+        if len(value) > limit:
+            shortened = value[:limit]
+            if value[limit] != "-":
+                if "-" not in shortened:
+                    return None
+                shortened = shortened.rsplit("-", 1)[0]
+            value = shortened.rstrip("-")
+        try:
+            return cls._validate_slug(value)
+        except ValueError:
+            return None
+
+    @classmethod
+    def _resolve_slug(cls, proposed, article_title):
+        slug = cls._normalize_slug(proposed)
+        if slug is not None:
+            return slug, slug != proposed
+        slug = cls._normalize_slug(article_title)
+        if slug is None:
+            raise ValueError("Cannot derive a valid Persian slug from the SEO slug or article title.")
+        return slug, True
 
     def build_input(self, job):
         writing = self._revision(job, ContentJob.Stage.WRITING)
@@ -195,7 +239,7 @@ class SEOService:
         return article
 
     @classmethod
-    def validate_report(cls, report):
+    def validate_report(cls, report, article_title=None):
         if not isinstance(report, dict):
             raise ValueError("SEO report must be an object.")
         clean = {}
@@ -203,7 +247,10 @@ class SEOService:
             clean[field] = cls._nonempty_string(
                 report.get(field), field, cls.META_LIMITS[field]
             )
-        clean["slug"] = cls._validate_slug(report.get("slug"))
+        if article_title is None:
+            clean["slug"] = cls._validate_slug(report.get("slug"))
+        else:
+            clean["slug"], slug_repaired = cls._resolve_slug(report.get("slug"), article_title)
         intent = report.get("search_intent")
         if not isinstance(intent, str) or intent not in cls.SEARCH_INTENTS:
             raise ValueError("Invalid SEO search intent.")
@@ -219,6 +266,8 @@ class SEOService:
             clean[field] = [
                 cls._nonempty_string(value, field) for value in values
             ]
+        if article_title is not None and slug_repaired:
+            clean["warnings"].append("Slug was normalized or derived from the article title.")
         return clean
 
     def generate(self, payload, model=None):
@@ -335,7 +384,7 @@ class SEOService:
                 optimized = self.validate_article(
                     result.get("optimized_article"), payload["article"]
                 )
-                report = self.validate_report(result.get("seo_report"))
+                report = self.validate_report(result.get("seo_report"), article_title=optimized["title"])
             except ValueError as exc:
                 optimized = deepcopy(payload["article"])
                 report = self._fallback_report()

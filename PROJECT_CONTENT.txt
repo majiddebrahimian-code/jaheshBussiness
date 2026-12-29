@@ -1,7 +1,7 @@
 Jahesh Business Content Agent — Project Context
 
-Last updated: 2026-12-28 (Tehran local time)
-Status: Phases 0–3 complete. Phase 4 Researcher, Source Verifier, Writer and deterministic citations implemented. Phase 5 Article Reviewer and bounded Writer reflection loop implemented and verified on real Job 24. Latest reported full test suite: 107 tests passed. Next: inspect the latest article text and validate the improved prompts on additional topics, then inspect and implement SEO.
+Last updated: 2026-12-29 (Tehran local time)
+Status: Phases 0–3 complete. Phase 4 Researcher, Source Verifier, Writer and deterministic citations implemented. Phase 5 Article Reviewer and bounded Writer reflection loop implemented. Phase 6 SEO service and orchestrator integration implemented; latest full suite: 158 tests passed. Real Job 24 fallback path successfully advanced to LLMO. Next: fix deterministic Persian slug normalization, test optimized path on Job 24, then proceed to LLMO implementation.
 
 Purpose
 
@@ -140,3 +140,27 @@ Current next action:
 3. Inspect existing SEO service, models and blog fields before implementing SEO. No SEO agent implementation or SEO output has been verified.
 4. Before claiming commits, inspect git status/log or obtain user confirmation. Never store secrets.
 
+
+
+Session update — 2026-12-29 (Tehran local time), SEO validation and fallback
+
+Implemented:
+- SEOService reads the latest Writing revision and its matching Article Reviewer revision, and stores an SEO revision without changing the existing Writer revision.
+- External SEO prompt is content_agent/prompts/seo.txt. SEO optimizes metadata and article headings while preserving paragraph structure, kind, claim_ids and citation_numbers. It does not add internal/external links or rewrite source provenance.
+- SEO output includes optimized_article, article_text, seo_report, source writing/review iteration, citations, further reading, verified claim IDs, seo_status and validation.
+- SEO orchestrator integration processes pending SEO jobs, claims and releases jobs, and advances to LLMO. The article remains pending at the next stage.
+- SEO is intentionally a single AI call, not a reflection loop. Python performs deterministic quality checks afterward. Weak keyword coverage produces warnings only and does not block the article.
+- If the AI call fails, JSON or metadata is invalid, or the generated article violates required structure/provenance, SEO saves the original latest Writer article as fallback, records the warning and advances to LLMO. Infrastructure/database failures can still block processing. Fallback metadata fields are empty and must not be mistaken for optimized metadata.
+- SEO quality checks normalize Persian/Arabic character variants and check focus keyword presence in title/headings and body, plus secondary/long-tail keyword presence. These are basic substring checks, not a full SEO effectiveness guarantee.
+- The initial real Job 24 SEO run succeeded with status optimized, SEO score 85 and metadata: focus keyword پرسش‌های مؤثر در مذاکره, secondary keywords سؤال‌های باز and شنیدن مؤثر, long-tail keywords تکنیک‌های پرسش در مذاکره and چارچوب SPIN در فروش. A repeated run was skipped, confirming idempotency. Manual inspection found the focus phrase and long-tail phrases were not visibly present in the rendered article, motivating deterministic keyword checks. H2/H3 rendering still needs verification in the actual blog template.
+- After implementing quality checks and fallback, user reported 158 full tests passed.
+- Real Job 24 rerun with the latest code: result completed, job pending at LLMO, no error, SEO revision seo_status=fallback. Validation warning: Slug must contain Persian letters, digits and hyphens only. The original Writing iteration 2 article and its three inline citations were preserved. SEO metadata was empty because the full output was rejected. This confirms fallback/forward progression, not successful SEO optimization.
+- Current slug issue: the model returned a slug that failed validation. The raw rejected slug was not logged, so its exact contents and cause are unknown. The prompt's English example may contribute but is not proven. The service currently accepts Persian letters, digits, hyphens and zero-width non-joiner.
+- Do not silently drop all valid SEO work because only the slug is invalid. Next session: implement deterministic slug normalization and fallback from the article title when necessary, retain valid metadata/article changes, add focused tests, rerun Job 24 and verify seo_status=optimized or a meaningful partial outcome. Suggested normalization: Persian character normalization, whitespace to hyphen, remove invalid characters, collapse hyphens, trim, enforce length and nonempty output. Do not invent a slug if no usable Persian title exists.
+- User chose to stop for the day before fixing slug. Commit and remote push of the latest SEO changes are not confirmed; user requested commit commands and documentation update. Check git status/log before assuming commit.
+
+Next action:
+1. Fix and test deterministic slug handling in SEOService.
+2. Rerun SEO on Job 24 after preserving/backup of current SEO revision as appropriate. Confirm optimized article, metadata, citation preservation and LLMO transition.
+3. Inspect blog template rendering of H2/H3 and metadata before claiming production SEO rendering.
+4. Proceed to LLMO after SEO fixes. Internal linking, external-link strategy, backlinks, banner, final assessment, draft creation, human approval and publishing remain later phases.

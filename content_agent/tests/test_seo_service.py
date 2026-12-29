@@ -487,6 +487,109 @@ class SEOServiceTests(TestCase):
         with self.assertRaisesRegex(ValueError, "exceeds"):
             self.service._validate_slug("پ" * 251)
 
+    def test_valid_slug_is_preserved_without_repair_warning(self):
+        slug, repaired = self.service._resolve_slug(
+            "پرسش-در-مذاکره", "عنوان دیگر"
+        )
+        self.assertEqual(slug, "پرسش-در-مذاکره")
+        self.assertFalse(repaired)
+        report = self.service.validate_report(
+            self.report(), article_title=self.optimized()["title"]
+        )
+        self.assertEqual(report, self.report())
+
+    def test_slug_normalizes_arabic_letters_digits_and_punctuation(self):
+        slug, repaired = self.service._resolve_slug(
+            "  كیفیتِ پرسش در مذاكره، ۱۲ و ٣!  ", "عنوان دیگر"
+        )
+        self.assertEqual(slug, "کیفیت-پرسش-در-مذاکره-12-و-3")
+        self.assertTrue(repaired)
+        self.assertEqual(self.service._validate_slug(slug), slug)
+
+    def test_slug_normalizes_repeated_separators_and_zwnj(self):
+        slug, repaired = self.service._resolve_slug(
+            "--سؤال‌های___مؤثر / در مذاکره--", "عنوان دیگر"
+        )
+        self.assertEqual(slug, "سؤال-های-مؤثر-در-مذاکره")
+        self.assertTrue(repaired)
+
+    def test_unusable_slug_uses_persian_article_title(self):
+        for proposed in ("english-slug", "", None, "!!!", "پرسش-abc"):
+            with self.subTest(proposed=proposed):
+                slug, repaired = self.service._resolve_slug(
+                    proposed, "هنر پرسیدن در مذاکره: سؤال‌های مؤثر"
+                )
+                self.assertEqual(slug, "هنر-پرسیدن-در-مذاکره-سؤال-های-مؤثر")
+                self.assertTrue(repaired)
+
+    def test_long_slug_is_shortened_at_word_boundary(self):
+        proposed = "-".join(["پرسش"] * 100)
+        slug, repaired = self.service._resolve_slug(proposed, "عنوان دیگر")
+        self.assertTrue(repaired)
+        self.assertLessEqual(len(slug), self.service.META_LIMITS["slug"])
+        self.assertEqual(slug.split("-"), ["پرسش"] * len(slug.split("-")))
+        self.assertEqual(self.service._validate_slug(slug), slug)
+
+    def test_unusable_slug_and_title_are_rejected(self):
+        for proposed, title in (
+            ("english-slug", "another english title"),
+            ("!!!", "!!!"),
+            (None, None),
+            ("پرسش-abc", "title 123"),
+        ):
+            with self.subTest(proposed=proposed, title=title):
+                with self.assertRaisesRegex(ValueError, "Cannot derive"):
+                    self.service._resolve_slug(proposed, title)
+
+    def test_repaired_slug_keeps_metadata_and_advances_to_llmo(self):
+        self.writing()
+        self.review()
+        result = self.result()
+        result["seo_report"]["slug"] = "english-slug"
+        self.respond(result)
+
+        revision = self.service.optimize_job(self.job)
+        self.job.refresh_from_db()
+        output = revision.output_data
+        report = output["seo_report"]
+        expected = deepcopy(result["seo_report"])
+        expected["slug"] = "چگونه-در-مذاکره-پرسش-بهتری-بپرسیم"
+        expected["warnings"].append(
+            "Slug was normalized or derived from the article title."
+        )
+        self.assertEqual(report, expected)
+        self.assertEqual(output["seo_status"], "optimized")
+        self.assertEqual(output["optimized_article"], result["optimized_article"])
+        self.assertEqual(output["citations"], self.citations)
+        self.assertIn("[1]", output["article_text"])
+        self.assertEqual(self.job.current_stage, ContentJob.Stage.LLMO)
+        self.client.chat.assert_called_once()
+
+    def test_normalizable_slug_does_not_discard_optimized_article(self):
+        self.writing()
+        self.review()
+        result = self.result()
+        result["seo_report"]["slug"] = "  پرسش بهتر در مذاكره! "
+        self.respond(result)
+        revision = self.service.optimize_job(self.job)
+        output = revision.output_data
+        self.assertEqual(output["seo_status"], "optimized")
+        self.assertEqual(output["seo_report"]["slug"], "پرسش-بهتر-در-مذاکره")
+        self.assertEqual(output["optimized_article"], result["optimized_article"])
+        self.assertTrue(output["seo_report"]["warnings"][-1].startswith("Slug was normalized"))
+
+    def test_invalid_slug_and_unusable_optimized_title_save_fallback(self):
+        self.writing()
+        self.review()
+        result = self.result()
+        result["optimized_article"]["title"] = "English title"
+        result["seo_report"]["slug"] = "english-slug"
+        self.respond(result)
+        revision = self.service.optimize_job(self.job)
+        self.assert_fallback(revision, "Cannot derive")
+        self.assertEqual(revision.output_data["optimized_article"], self.draft)
+        self.client.chat.assert_called_once()
+
     def test_original_draft_is_not_mutated(self):
         self.writing()
         self.review()
