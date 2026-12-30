@@ -9,6 +9,9 @@ from content_agent.services.seo_service import SEOService
 from content_agent.services.source_verifier import SourceVerifier
 from content_agent.services.writer import Writer
 from content_agent.services.llmo_service import LLMOService
+from content_agent.services.banner_maker import BannerMaker
+from content_agent.services.final_assessment import FinalAssessment
+from content_agent.services.draft_creator import DraftCreator
 
 
 class ContentOrchestrator:
@@ -18,6 +21,7 @@ class ContentOrchestrator:
         self, account, research_limit=10, article_limit=None,
         writer_model=None, reviewer_model=None, max_review_rounds=None,
         seo_limit=None, seo_model=None, llmo_limit=None, llmo_model=None,
+        banner_limit=None, final_assessment_limit=None, draft_limit=None,
     ):
         collection_result = Collector().collect(account)
         research_result = self.process_pending_research(
@@ -45,6 +49,16 @@ class ContentOrchestrator:
             limit=research_limit if llmo_limit is None else llmo_limit,
             model=llmo_model,
         )
+        banner_result = self.process_pending_banners(
+            account=account, limit=research_limit if banner_limit is None else banner_limit,
+        )
+        final_result = self.process_pending_final_assessments(
+            account=account,
+            limit=research_limit if final_assessment_limit is None else final_assessment_limit,
+        )
+        draft_result = self.process_pending_drafts(
+            account=account, limit=research_limit if draft_limit is None else draft_limit,
+        )
         return {
             "collection": collection_result,
             "research": research_result,
@@ -52,6 +66,9 @@ class ContentOrchestrator:
             "articles": article_result,
             "seo": seo_result,
             "llmo": llmo_result,
+            "banners": banner_result,
+            "final_assessments": final_result,
+            "drafts": draft_result,
         }
 
     def process_pending_research(self, account=None, limit=10):
@@ -493,3 +510,115 @@ class ContentOrchestrator:
                     ])
             return "failed"
         return "completed"
+
+
+    @staticmethod
+    def _claim_pipeline_job(job_id, stage):
+        with transaction.atomic():
+            job = ContentJob.objects.select_for_update().get(pk=job_id)
+            if job.status != ContentJob.Status.PENDING or job.current_stage != stage:
+                return None
+            job.status = ContentJob.Status.PROCESSING
+            job.error_message = ""
+            job.save(update_fields=["status", "error_message", "updated_at"])
+            return job
+
+    @staticmethod
+    def _finish_pipeline_job(job_id, stage, next_stage, next_status, error=""):
+        with transaction.atomic():
+            job = ContentJob.objects.select_for_update().get(pk=job_id)
+            if job.status != ContentJob.Status.PROCESSING or job.current_stage != stage:
+                raise ValueError("Job status or stage changed during processing.")
+            job.current_stage = next_stage
+            job.status = next_status
+            job.error_message = error
+            job.save(update_fields=["current_stage", "status", "error_message", "updated_at"])
+
+    def _process_pending_pipeline_stage(self, account, limit, stage, processor):
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+            raise ValueError("limit must be a positive integer.")
+        jobs = ContentJob.objects.filter(status=ContentJob.Status.PENDING, current_stage=stage)
+        if account is not None:
+            jobs = jobs.filter(source_post__account=account)
+        job_ids = list(jobs.order_by("updated_at", "pk").values_list("pk", flat=True)[:limit])
+        result = {"selected": len(job_ids), "completed": 0, "skipped": 0, "failed": 0}
+        for job_id in job_ids:
+            outcome = processor(job_id)
+            result[outcome] += 1
+        return result
+
+    def process_pending_banners(self, account=None, limit=10):
+        return self._process_pending_pipeline_stage(
+            account, limit, ContentJob.Stage.BANNER, self.process_banner_job
+        )
+
+    def process_pending_final_assessments(self, account=None, limit=10):
+        return self._process_pending_pipeline_stage(
+            account, limit, ContentJob.Stage.FINAL_ASSESSMENT, self.process_final_assessment_job
+        )
+
+    def process_pending_drafts(self, account=None, limit=10):
+        return self._process_pending_pipeline_stage(
+            account, limit, ContentJob.Stage.DRAFT_CREATION, self.process_draft_job
+        )
+
+    def process_banner_job(self, job_id):
+        stage = ContentJob.Stage.BANNER
+        if self._claim_pipeline_job(job_id, stage) is None:
+            return "skipped"
+        try:
+            result = BannerMaker().generate_for_job(job_id)
+            asset = result["asset"]
+            if asset.pk is None or not asset.image:
+                raise ValueError("Banner asset was not persisted.")
+            self._finish_pipeline_job(
+                job_id, stage, ContentJob.Stage.FINAL_ASSESSMENT, ContentJob.Status.PENDING
+            )
+            return "completed"
+        except Exception as exc:
+            self._release_article_job(job_id, str(exc))
+            return "failed"
+
+    def process_final_assessment_job(self, job_id):
+        stage = ContentJob.Stage.FINAL_ASSESSMENT
+        if self._claim_pipeline_job(job_id, stage) is None:
+            return "skipped"
+        try:
+            result = FinalAssessment().assess_job(job_id)
+            revision = result["revision"]
+            output = revision.output_data
+            if revision.pk is None or output.get("status") != "assessed":
+                raise ValueError("Final assessment was not persisted.")
+            decision = output.get("decision")
+            if decision == "ready_for_review":
+                self._finish_pipeline_job(
+                    job_id, stage, ContentJob.Stage.DRAFT_CREATION, ContentJob.Status.PENDING
+                )
+                return "completed"
+            if decision == "needs_revision":
+                self._finish_pipeline_job(
+                    job_id, stage, stage, ContentJob.Status.FAILED,
+                    "Final assessment requires revision; draft was not created."
+                )
+                return "failed"
+            raise ValueError("Unknown final assessment decision: %s" % decision)
+        except Exception as exc:
+            self._release_article_job(job_id, str(exc))
+            return "failed"
+
+    def process_draft_job(self, job_id):
+        stage = ContentJob.Stage.DRAFT_CREATION
+        if self._claim_pipeline_job(job_id, stage) is None:
+            return "skipped"
+        try:
+            result = DraftCreator().create_for_job(job_id)
+            post = result["post"]
+            if post.pk is None:
+                raise ValueError("Draft post was not persisted.")
+            self._finish_pipeline_job(
+                job_id, stage, ContentJob.Stage.APPROVAL, ContentJob.Status.AWAITING_APPROVAL
+            )
+            return "completed"
+        except Exception as exc:
+            self._release_article_job(job_id, str(exc))
+            return "failed"
