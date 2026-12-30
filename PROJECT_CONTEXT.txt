@@ -1,6 +1,38 @@
 Jahesh Business Content Agent — Project Context
 
-Last updated: 2026-12-27 (Tehran local time) Status: Phases 0–3 complete. Phase 4 Researcher, Source Verifier and Writer v1 implemented. Writer v1 passed 11 focused tests and a real generation test; 31 content_agent tests passed. Next: Add deterministic inline citations and reference rendering before Writer Reviewer.
+Last updated: 2026-12-31 (Tehran local time)
+Current status: LLMO and standalone Banner Generation are complete for the current development scope. Banner Generation is not yet connected to ContentOrchestrator. Next: commit Banner Generation, update this project context with the confirmed commit hash, and design standalone Final Assessment. Latest full Django suite reported previously: 227 tests passed; latest focused banner suite: 18 tests passed in Docker.
+
+
+Latest session — 2026-12-31 (Tehran local time), Banner Generation B1–B4
+
+Scope and design:
+- BannerMaker is the public service; ImageGenerator is a separate image API adapter.
+- Do not connect BannerMaker to ContentOrchestrator yet. Do not change ContentJob stage/status, create or publish blog.Post, or modify the existing website.
+- Banner designer reads the latest optimized LLMO article and produces central_concept, visual_metaphor (retained for compatibility), English image_prompt and Persian alt_text.
+- Visual style: premium realistic editorial business photography where appropriate, modern and clear, not forced metaphor, surrealism or abstract imagery. Nonhuman/abstract scenes are allowed when the article genuinely calls for them.
+- Female leaders, when relevant: Iranian/Middle Eastern executive with chestnut-brown naturally curly or softly wavy hair if visible, professional authority, natural posture, varied camera angles and clothing. No requirement to include a woman in every banner.
+- No visible text, letters, numbers, logos or watermarks. Prompt includes article-specific subject, action, setting, framing, lighting and visual finish. BannerMaker appends mandatory text-free constraints.
+- Current external prompt: content_agent/prompts/banner_designer.txt (v4). Current real prompt result on Job 24 was considered acceptable. Image dimensions are 1536x1024 (3:2), not 16:9. Real image model: gpt-image-2, high quality. Designer model: gpt-4o. Do not claim that visual text-free compliance is guaranteed by prompts.
+- ImageGenerator handles base64 or URL response, verifies image bytes with Pillow, limits size, and disables SDK retries. Returns bytes, format, width, height, model, requested size, quality and usage. Actual provider capabilities may change; current model/settings were exercised successfully.
+- BannerMaker.generate_for_job(job_id) retrieves the latest LLMO revision, designs the banner, generates the image and saves one GeneratedAsset with prompt, alt_text in metadata, semantic fields, models, dimensions, usage and source LLMO revision. It returns asset and created flag. Existing intact asset is returned without another API request. Missing stored image raises rather than silently regenerating. Storage cleanup on DB failure is implemented. Database row locking is used during generation; SQLite does not guarantee production-grade row locking. No migration required.
+- GeneratedAsset.image is stored under content_agent/banners/. Status remains generated. No approval or publication is implied.
+
+Verification:
+- User ran:
+  docker compose exec web python manage.py test content_agent.tests.test_banner_maker content_agent.tests.test_image_generator content_agent.tests.test_banner_persistence
+  Found 18 tests; Ran 18 tests in 0.399s; OK.
+- Earlier full suite: 227 tests passed before Banner B4 changes. Do not claim a fresh full-suite run after B4.
+- Real Job 24, LLMO revision 17, iteration 2: BannerMaker.generate_for_job(24) returned created=True, asset ID 1, PNG 1536x1024, high quality. Designer gpt-4o; image gpt-image-2; usage 238 input tokens, 5488 output tokens, total 5726. File path: content_agent/banners/job_24_4fcd4a4984854bc5b71c47b4d3565980.png.
+- Repeated call returned created=False, same asset ID 1, storage exists=True, status=generated. No duplicate image request expected; idempotency confirmed on this Job.
+- Previous manually generated images in /tmp were exploratory, not proof of persistence. The latest real generated asset is persisted.
+- Real visual evaluation was accepted by user during standalone prompt experiments, but the newly persisted B4 image has not been explicitly reviewed in this session. Alt text is model-generated and may not exactly describe the actual image; verify against image before publishing.
+
+Git and next phase:
+- Banner commit is pending user execution; do not claim a hash. Run git status, stage only intended banner files, inspect staged diff, commit, then record confirmed hash here. Do not push unless requested.
+- Next: standalone Final Assessment. Inspect existing final_assessment.py, ContentJobRevision, SEO/LLMO outputs and GeneratedAsset before designing. Assess whole article package, including factual/source consistency, writing quality, SEO, LLMO, banner relevance, text-free compliance where inspectable, and readiness for human review. Keep human publication approval separate. No Orchestrator integration yet.
+- Draft creation, manager approval, email notifications, scheduled automation and production readiness are not proven complete. Existing models/services may already implement parts; inspect actual code first.
+- Real LLMO article quality remains deferred; 18 focused banner tests do not replace full-suite or production end-to-end validation.
 
 Purpose
 
@@ -28,7 +60,7 @@ SourceAccount: username, external_id (numeric X ID stored as text), is_active, i
 
 Existing services
 
-content_agent/services/one_api_client.py: requests-based OneAPIClient; get_user_tweets(user_id), get_tweet(tweet_id). content_agent/services/collector.py: active account and external ID required; fetches API result, skips malformed items, sorts valid tweets newest first, limits to initial_fetch_count, deduplicates SourcePost, and invokes ContentAnalyzer. Returns received/invalid/selected/created plus analyzed/skipped/failed. Collector tests exist under content_agent/tests/test_collector.py. Run tests before and after changes. content_agent/services/content_analyzer.py: analyzes X post text using OneAPIClient and prompts/analyzer.txt. Persists results in ContentAnalysis. Skips completed analyses by default, supports explicit force reanalysis, and calls prompts/reviewer.txt for all initial RESEARCH decisions and selected ambiguous REJECT decisions. Raw result retains initial/final results and whether review occurred. Analyzer and Reviewer are sequential model calls with different prompts; this is a single-pass conditional reflection, not an iterative loop. RESEARCH creates/uses a ContentJob; verify existing legacy jobs before removing or changing them. Reviewer topic quality needs validation: one manual test returned the placeholder text ‘Persian topic’. Researcher and Orchestrator are now implemented (see latest session below). Other service placeholders: writer.py, reviewer.py, seo.py, llmo.py, banner_maker.py, final_assessment.py, publisher.py.
+content_agent/services/one_api_client.py: requests-based OneAPIClient; get_user_tweets(user_id), get_tweet(tweet_id). content_agent/services/collector.py: active account and external ID required; fetches API result, skips malformed items, sorts valid tweets newest first, limits to initial_fetch_count, deduplicates SourcePost, and invokes ContentAnalyzer. Returns received/invalid/selected/created plus analyzed/skipped/failed. Collector tests exist under content_agent/tests/test_collector.py. Run tests before and after changes. content_agent/services/content_analyzer.py: analyzes X post text using OneAPIClient and prompts/analyzer.txt. Persists results in ContentAnalysis. Skips completed analyses by default, supports explicit force reanalysis, and calls prompts/reviewer.txt for all initial RESEARCH decisions and selected ambiguous REJECT decisions. Raw result retains initial/final results and whether review occurred. Analyzer and Reviewer are sequential model calls with different prompts; this is a single-pass conditional reflection, not an iterative loop. RESEARCH creates/uses a ContentJob; verify existing legacy jobs before removing or changing them. Reviewer topic quality needs validation: one manual test returned the placeholder text ‘Persian topic’. Researcher and Orchestrator are now implemented (see latest session below). Current implemented services also include source_verifier.py, writer.py, citation_service.py and article_reviewer.py. Downstream SEO, LLMO, banner, final assessment and publishing remain to be inspected before implementation.
 
 Real verification of Phase 3
 
@@ -38,13 +70,13 @@ Agentic AI design direction
 
 Build a real agentic workflow, not merely named functions: - Research: model-driven tool calling for search and source retrieval; verify and persist sources. Do not invent references. - Writing: structured output, Persian business-coaching audience, preserve meaning of source tweet. - Reflection: separate critique, feedback and revision loop with bounded retries and stored iterations. - SEO: title, description, focus keyword, headings, metadata, internal links. - LLMO: direct answer, structured facts, FAQ and cited sources where appropriate. - Banner: one banner per article, manager can replace. - Final assessment: validate quality and required fields before draft creation. - Human-in-the-loop: manager reviews and edits, then explicitly publishes. - Orchestration: start simple; distinguish actual agent reasoning from deterministic tools and services. No framework mandated yet. GapGPT is configured for model access; Responses API web search was manually verified. Keep credentials in .env. Keep model access behind a service boundary and use environment variables.
 
-Remaining roadmap
+Historical roadmap (2026-12-29; see latest update below for current status)
 
-Phase 4: research and article generation (current phase; research implemented, writing pending). Phase 5: reflection and revision. Phase 6: SEO. Phase 7: intelligent internal linking. Phase 8: LLMO. Phase 9: banner generation. Phase 10: final assessment. Phase 11: draft creation and versioning. Phase 12: manager approval and publication. Phase 13: scheduled automatic execution. Phase 14: tests, deployment and operational checks. Phase numbering is by roadmap; actual workload differs per phase.
+Phase 4: research and article generation (implemented through Writer and deterministic citations). Phase 5: reflection and revision (implemented through bounded Article Reviewer loop; broader quality validation remains). Phase 6: SEO (next). Phase 7: intelligent internal linking. Phase 8: LLMO. Phase 9: banner generation. Phase 10: final assessment. Phase 11: draft creation and versioning. Phase 12: manager approval and publication. Phase 13: scheduled automatic execution. Phase 14: tests, deployment and operational checks. Phase numbering is by roadmap; actual workload differs per phase.
 
 Current next action
 
-Continue Phase 4: implement deterministic inline citations and reference rendering in Writer, verify the existing real article, then start Writer Reviewer and bounded Reflection.
+Review the full second article revision of Job 24 produced by the new external prompts. Test the same pipeline on two or three different business topics before changing prompts again. Then inspect the current SEO code and models before implementing Phase 6.
 
 Handoff rule
 
@@ -99,3 +131,100 @@ Writer v1:
 - No Writer Reviewer or Writer Reflection implemented yet. Do not confuse these with the earlier ContentAnalyzer Reviewer.
 - Researcher/Orchestrator mocked tests, bounded retries and fresh full-pipeline test remain open.
 - Commit hash and remote push for this latest work are not confirmed. Check git status and git log.
+
+Session update — 2026-12-28 (Tehran local time)
+
+This section supersedes earlier pending statements about Writer citations, Article Reviewer, bounded reflection and test coverage. Earlier session notes are historical.
+
+Source verification and citation policy:
+- Source Verifier distinguishes verified citation sources, further-reading sources and unverified evidence. Writer must not treat further reading as evidence.
+- User clarified the final reading policy: every source whose claim cannot be verified should remain available in Further Reading, including unreachable pages, missing exact quotations and unsupported claims, except invalid or unsafe URLs. No second accessibility or relevance check is required. Deduplicate links.
+- A real Job 24 recheck showed 2 citation sources (S2, S6) and 5 further-reading sources (S1, S3, S4, S5, S7). Earlier expected S3 citation was incorrect because its exact quotation was absent. The observed result is recorded in regression tests; do not assume future live results are identical.
+- CitationService assigns inline citation numbers deterministically from verified claim IDs, reuses a number for repeated sources, and renders the article reference list. Writer uses only Source Verifier's further_reading list. Article citations and further reading remain separate.
+- Source publisher/domain authenticity is still not established by claim verification. The previously observed Oxford-labeled domain oxford.edu.eu must not be assumed to belong to Oxford University. Domain/publisher trust validation remains open.
+
+Article Reviewer and Writer reflection:
+- Implemented separate ArticleReviewer; it is not the ContentAnalyzer Reviewer. The existing prompts/reviewer.txt reviews original X posts, while Article Reviewer reviews generated articles.
+- Article Reviewer reads the corresponding Writing revision, verified claims and citations; returns structured score, approved, summary and categorized issues with severity, location and actionable feedback.
+- Approval threshold is 85; any critical issue blocks approval even if score reaches threshold. Reviewer output is validated before persistence. Existing revision is reused on retry.
+- Writer supports initial generation and revise_job(job, iteration, model=None). Revision consumes the previous draft and matching review feedback, strips old citation numbering and rebuilds citations deterministically from verified claims. It refuses to revise an approved article.
+- ContentJobRevision already supports iteration and unique job/stage/iteration, so no migration was needed.
+- Orchestrator supports configurable bounded review rounds (default 2), optional Writer and Reviewer models, resume from persisted revisions, idempotent retry, and transition to SEO. A rejected final review still advances the latest article to SEO by explicit user decision; the review outcome remains stored. This does not mean the article was approved.
+- Orchestrator tests include first-round approval, revision, exhausted review limit, model routing, recovery and failures. User reported 26 focused Orchestrator tests and 107 full content_agent tests passed. User confirmed the Orchestrator commit, but exact commit hash and remote state were not provided.
+
+Prompt externalization and quality test:
+- Existing prompts/analyzer.txt, prompts/reviewer.txt and prompts/researcher.txt were retained. reviewer.txt is the original post analyzer reviewer.
+- Added prompts/writer.txt, prompts/writer_revision.txt and prompts/article_reviewer.txt. Writer and ArticleReviewer load these text files from content_agent/prompts, consistent with existing project conventions. Restart Django container after prompt edits because prompts are loaded by the services.
+- Improved Writer instructions to remove or narrow unsupported claims rather than merely hedge them, distinguish evidence from practical advice, and avoid inventing causal conclusions.
+- Improved Article Reviewer instructions to distinguish scientific/factual claims, editorial analysis and practical recommendations, evaluate evidence/citation/editorial/practical quality, and avoid inventing issues merely to criticize. Score bands and critical issue rule are explicit.
+- User reported all 107 tests passed after externalizing prompts. This establishes code compatibility, not article quality.
+- Real Job 24 negotiation article was rerun with existing research and source verification. Previous Writer and Article Reviewer revisions were intentionally deleted after a PowerShell backup command was provided; existence and contents of the local backup file were not independently confirmed. Do not delete further revisions without verifying the backup.
+- Previous prompt run: Review 1 score 76, rejected; Review 2 score 79, rejected. Three citations in each writing revision.
+- New prompt run: Review 1 score 79, rejected; Review 2 score 88, approved. Three citations in each writing revision. Job ended PENDING at SEO with no error. Review 1 had two critical evidence issues and one major practical issue. Review 2 had three minor issues: discontinuity in sales example, repeated evidence-limit caveats, and unnatural Persian phrasing.
+- New titles: Writing 1 'هنر پرسیدن در مذاکره: چرا کیفیت سؤال‌ها از قدرت اقناع مهم‌تر است'; Writing 2 'هنر پرسیدن در مذاکره: سؤال‌هایی که طرف مقابل را به توضیح دادن دعوت می‌کنند'. The revision removed the unsupported comparison from the title.
+- One successful real article is insufficient to establish prompt superiority. Inspect the complete new second article for the example continuity and excessive disclaimers, then test two or three additional business topics. Do not tune prompts repeatedly to a single negotiation article.
+- User was given commit commands for the external prompt changes, but has not yet confirmed that this commit was executed. Do not claim a commit hash or push.
+
+Current next action:
+1. Inspect the full Writing iteration 2 article of Job 24 from the new prompt run, not just the review summary.
+2. Run two or three additional eligible posts through the Writer/Article Reviewer pipeline and compare review outcomes, unsupported claims and Persian writing quality.
+3. Inspect existing SEO service, models and blog fields before implementing SEO. No SEO agent implementation or SEO output has been verified.
+4. Before claiming commits, inspect git status/log or obtain user confirmation. Never store secrets.
+
+
+
+Session update — 2026-12-29 (Tehran local time), SEO validation and fallback
+
+Implemented:
+- SEOService reads the latest Writing revision and its matching Article Reviewer revision, and stores an SEO revision without changing the existing Writer revision.
+- External SEO prompt is content_agent/prompts/seo.txt. SEO optimizes metadata and article headings while preserving paragraph structure, kind, claim_ids and citation_numbers. It does not add internal/external links or rewrite source provenance.
+- SEO output includes optimized_article, article_text, seo_report, source writing/review iteration, citations, further reading, verified claim IDs, seo_status and validation.
+- SEO orchestrator integration processes pending SEO jobs, claims and releases jobs, and advances to LLMO. The article remains pending at the next stage.
+- SEO is intentionally a single AI call, not a reflection loop. Python performs deterministic quality checks afterward. Weak keyword coverage produces warnings only and does not block the article.
+- If the AI call fails, JSON or metadata is invalid, or the generated article violates required structure/provenance, SEO saves the original latest Writer article as fallback, records the warning and advances to LLMO. Infrastructure/database failures can still block processing. Fallback metadata fields are empty and must not be mistaken for optimized metadata.
+- SEO quality checks normalize Persian/Arabic character variants and check focus keyword presence in title/headings and body, plus secondary/long-tail keyword presence. These are basic substring checks, not a full SEO effectiveness guarantee.
+- The initial real Job 24 SEO run succeeded with status optimized, SEO score 85 and metadata: focus keyword پرسش‌های مؤثر در مذاکره, secondary keywords سؤال‌های باز and شنیدن مؤثر, long-tail keywords تکنیک‌های پرسش در مذاکره and چارچوب SPIN در فروش. A repeated run was skipped, confirming idempotency. Manual inspection found the focus phrase and long-tail phrases were not visibly present in the rendered article, motivating deterministic keyword checks. H2/H3 rendering still needs verification in the actual blog template.
+- After implementing quality checks and fallback, user reported 158 full tests passed.
+- Real Job 24 rerun with the latest code: result completed, job pending at LLMO, no error, SEO revision seo_status=fallback. Validation warning: Slug must contain Persian letters, digits and hyphens only. The original Writing iteration 2 article and its three inline citations were preserved. SEO metadata was empty because the full output was rejected. This confirms fallback/forward progression, not successful SEO optimization.
+- Current slug issue: the model returned a slug that failed validation. The raw rejected slug was not logged, so its exact contents and cause are unknown. The prompt's English example may contribute but is not proven. The service currently accepts Persian letters, digits, hyphens and zero-width non-joiner.
+- Do not silently drop all valid SEO work because only the slug is invalid. Next session: implement deterministic slug normalization and fallback from the article title when necessary, retain valid metadata/article changes, add focused tests, rerun Job 24 and verify seo_status=optimized or a meaningful partial outcome. Suggested normalization: Persian character normalization, whitespace to hyphen, remove invalid characters, collapse hyphens, trim, enforce length and nonempty output. Do not invent a slug if no usable Persian title exists.
+- User chose to stop for the day before fixing slug. Commit and remote push of the latest SEO changes are not confirmed; user requested commit commands and documentation update. Check git status/log before assuming commit.
+
+Next action:
+1. Fix and test deterministic slug handling in SEOService.
+2. Rerun SEO on Job 24 after preserving/backup of current SEO revision as appropriate. Confirm optimized article, metadata, citation preservation and LLMO transition.
+3. Inspect blog template rendering of H2/H3 and metadata before claiming production SEO rendering.
+4. Proceed to LLMO after SEO fixes. Internal linking, external-link strategy, backlinks, banner, final assessment, draft creation, human approval and publishing remain later phases.
+
+
+Session update — 2026-12-30 (Tehran local time), LLMO and test verification
+
+LLMO:
+- Implemented LLMO service, external prompt content_agent/prompts/llmo.txt, GapGPT client changes and ContentOrchestrator integration.
+- LLMO revisions store structured validation and output. A failed or invalid response can be retried according to the implemented bounded retry behavior; inspect the actual service for exact limits.
+- A focused retry test was fixed: the test response helper reused the same mock for successive responses, causing both configured responses to contain the invalid payload. The corrected test uses independent response mocks.
+- User reported all 36 LLMO tests passed after correction.
+- User decided to treat LLMO as complete for now and postpone manual quality evaluation of a real article and LLMO report. Passing tests confirms expected code behavior, not factual accuracy, article quality, actual citation by answer engines, or search ranking.
+- Do not claim that a real end-to-end LLMO output has been approved. The earlier real Job 24 SEO fallback remains historical evidence only. Revisit real article quality before production publication.
+
+Full-suite verification:
+- Initial Windows-host execution failed because it used a different Python environment: missing PyMySQL and DJANGO_SECRET_KEY. The application is executed in Docker, not directly on the host.
+- A dashboard settings test initially returned HTTP 200 instead of 302. Its test fixture was updated to submit the populated form fields and report form errors. Do not remove the test suite.
+- User subsequently ran the full suite in Docker:
+  docker compose exec web python manage.py test
+  Found 227 tests; Ran 227 tests in 75.953s; OK.
+- This is the latest confirmed full-suite result. No test deletion is required. Run future checks and tests inside Docker Compose service web.
+- Git status before the latest commit showed main ahead of origin/main by 2 commits; LLMO-related files and dashboard/tests.py modified; PROJECT_CONTEXT.txt and content_agent/services/seo.py deleted in the working tree; job24_before.json untracked. Commit and push of the latest changes were not confirmed. Inspect git status and diffs before staging or restoring files. The deletion of seo.py must be checked against the actual replacement/imports before accepting it. Do not blindly git add all files.
+
+Current roadmap from this point (proposed grouping; inspect code before assuming later features are absent):
+1. Banner Generation — next phase. Design BannerService input/output and inspect existing GeneratedAsset and blog Post image fields. Choose a provider accessible from the Iranian host, configure credentials via environment variables, generate one banner per job, store prompt and metadata, and allow human replacement. Decide whether banner failure is non-blocking and test retry/idempotency and image persistence.
+2. Final article assembly and assessment — connect the latest article, SEO/LLMO outputs, citations and banner to the existing draft workflow. Verify which parts already exist before implementing. Preserve blog.Post rather than creating a duplicate article model.
+3. Human approval and publication — manager review/editing, dashboard approval, email notification and explicit publication. No automatic publication. Email confirmation must be designed securely and idempotently if implemented.
+4. Automation — daily scheduling, collection of new X posts, historical initial_fetch_count processing, duplicate prevention, bounded retries and recovery.
+5. Production readiness — real end-to-end article evaluation, source/domain trust checks, blog template rendering of headings, metadata and citations, provider access, cost limits, logs, security and deployment.
+
+Next action:
+Inspect content_agent/models.py, the existing GeneratedAsset model, blog Post image fields, ContentOrchestrator and current media/storage configuration. Then design BannerService before coding. Keep the existing website and pipeline intact, work incrementally, and test in Docker.
+
+Handoff reminder:
+Keep the latest status at the top. Record confirmed tests, actual commits and blockers. Do not infer completion of draft creation, notifications, scheduling or production deployment from the existence of models alone.
