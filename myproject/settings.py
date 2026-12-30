@@ -136,6 +136,7 @@ LANGUAGE_CODE = "fa-ir"
 TIME_ZONE = "Asia/Tehran"
 USE_I18N = True
 USE_TZ = True
+CONTENT_AGENT_AUTHOR_ID = 4
 
 LOGIN_URL = "/dashboard/login/"
 
