@@ -54,11 +54,15 @@ class GapGPTClient:
         tool_choice=None,
         max_tokens=None,
         web_search_options=None,
+        timeout=None,
     ):
         params = {
             "model": model or self.get_model(agent_type),
             "messages": messages,
         }
+
+        if timeout is not None:
+            params["timeout"] = timeout
 
         if tools:
             params["tools"] = tools

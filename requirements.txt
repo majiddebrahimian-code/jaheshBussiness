@@ -13,3 +13,4 @@ PyMySQL
 whitenoise
 requests
 openai
+PyMuPDF

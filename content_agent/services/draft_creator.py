@@ -1,4 +1,4 @@
-"""Create an existing-blog draft from an approved content-agent assessment."""
+"""Publish complete AI-generated articles directly to the existing blog."""
 
 from copy import deepcopy
 from urllib.parse import urlsplit
@@ -8,10 +8,11 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils.html import escape, format_html
 from django.utils.text import slugify
+from django.utils import timezone
 
-from blog.models import Post
+from blog.models import Post, Category
 from content_agent.models import (
-    ArticleRevision, ContentJob, ContentJobRevision, GeneratedAsset,
+    ArticleRevision, ContentJob, ContentJobRevision, GeneratedAsset, SourceAccount,
 )
 
 
@@ -40,19 +41,6 @@ class DraftCreator:
         if user is None:
             raise ValueError("Configured content-agent author is missing or inactive.")
         return user
-
-    @classmethod
-    def _unique_slug(cls, value):
-        base = slugify(cls._text(value, "SEO slug"), allow_unicode=True)[:250].strip("-")
-        if not base:
-            raise ValueError("SEO slug is invalid.")
-        candidate = base
-        suffix = 1
-        while Post.objects.filter(slug=candidate).exists():
-            ending = f"-{suffix}"
-            candidate = base[:250 - len(ending)].rstrip("-") + ending
-            suffix += 1
-        return candidate
 
     @classmethod
     def _url(cls, value):
@@ -130,7 +118,7 @@ class DraftCreator:
                 ))
             parts.append("</ol>")
         if further_reading:
-            parts.append("<h2>مطالعه بیشتر</h2><ul>")
+            items = []
             seen = {url for _, url in references.values()}
             for source in further_reading:
                 if not isinstance(source, dict):
@@ -140,11 +128,14 @@ class DraftCreator:
                 if url in seen:
                     continue
                 seen.add(url)
-                parts.append(format_html(
+                items.append(format_html(
                     '<li><a href="{}" target="_blank" rel="noopener noreferrer">{}</a></li>',
                     url, title,
                 ))
-            parts.append("</ul>")
+            if items:
+                parts.append("<h2>مطالعه بیشتر</h2><ul>")
+                parts.extend(items)
+                parts.append("</ul>")
         return "\n".join(parts)
 
     @classmethod
@@ -158,17 +149,24 @@ class DraftCreator:
             "focus_keyword": cls._text(report.get("focus_keyword"), "focus keyword", 120),
         }
 
-    def create_for_job(self, job_id):
+    def publish_for_job(self, job_id):
+        account_id = ContentJob.objects.values_list(
+            "source_post__account_id", flat=True
+        ).get(pk=job_id)
         with transaction.atomic():
+            # Serialize publication for the same source account, including duplicate checks.
+            SourceAccount.objects.select_for_update().get(pk=account_id)
             job = ContentJob.objects.select_for_update().get(pk=job_id)
             if job.post_id:
+                if job.post.status != Post.Status.PUBLISHED:
+                    raise ValueError("Linked post exists but is not published.")
                 return {"post": job.post, "created": False}
             final = self._latest(job, ContentJob.Stage.FINAL_ASSESSMENT)
             if final is None or not isinstance(final.output_data, dict):
                 raise ValueError("Final assessment is missing.")
             assessment = final.output_data
-            if assessment.get("status") != "assessed" or assessment.get("decision") != "ready_for_review":
-                raise ValueError("Final assessment is not ready for review.")
+            if assessment.get("status") != "assessed" or assessment.get("decision") not in {"ready_for_review", "needs_revision"}:
+                raise ValueError("Final assessment is not eligible for publication.")
             if not assessment.get("validation", {}).get("passed"):
                 raise ValueError("Final assessment validation did not pass.")
             llmo = self._latest(job, ContentJob.Stage.LLMO)
@@ -181,7 +179,7 @@ class DraftCreator:
             if asset is None or provenance.get("banner_asset_id") != asset.pk:
                 raise ValueError("Final assessment does not match the current banner.")
             if asset.status not in (GeneratedAsset.Status.GENERATED, GeneratedAsset.Status.APPROVED):
-                raise ValueError("Banner is not eligible for draft creation.")
+                raise ValueError("Banner is not eligible for publication.")
             if not asset.image or not asset.image.storage.exists(asset.image.name):
                 raise ValueError("Banner image is missing from storage.")
             output = llmo.output_data
@@ -196,17 +194,27 @@ class DraftCreator:
                 article, output.get("citations"), output.get("further_reading")
             )
             author = self._author()
-            slug = self._unique_slug(seo["slug"])
+            category = Category.objects.get(name="مقاله")
+            slug = slugify(seo["slug"], allow_unicode=True)[:250].strip("-")
+            if not slug:
+                raise ValueError("SEO slug is invalid.")
+            # Never publish a second copy merely by appending a numeric slug.
+            if Post.objects.filter(title=title).exists() or Post.objects.filter(slug=slug).exists():
+                raise ValueError("Possible duplicate article: title or canonical slug already exists.")
             post = Post.objects.create(
-                title=title, slug=slug, author=author, body=body,
-                image=asset.image.name, status=Post.Status.DRAFT,
+                title=title, slug=slug, author=author, category=category, body=body,
+                image=asset.image.name, status=Post.Status.PUBLISHED, publish=timezone.now(),
                 seo_title=seo["seo_title"], seo_description=seo["seo_description"],
                 focus_keyword=seo["focus_keyword"],
             )
             snapshot = {
                 "title": post.title, "slug": post.slug, "body": post.body,
                 "image": post.image.name, "status": post.status,
-                "author_id": post.author_id, "seo_title": post.seo_title,
+                "author_id": post.author_id, "category_id": post.category_id,
+                "publish": post.publish.isoformat(),
+                "assessment_decision": assessment["decision"],
+                "policy_issues": deepcopy(assessment.get("policy_issues", [])),
+                "seo_title": post.seo_title,
                 "seo_description": post.seo_description, "focus_keyword": post.focus_keyword,
                 "optimized_article": deepcopy(article),
                 "citations": deepcopy(output["citations"]),
@@ -218,9 +226,22 @@ class DraftCreator:
                 post=post, version=1,
                 revision_type=ArticleRevision.RevisionType.AI_GENERATED,
                 snapshot=snapshot,
-                change_summary="Initial AI-generated draft from approved final assessment.",
+                change_summary="AI-generated article published automatically after final assessment.",
                 created_by=author,
             )
             job.post = post
-            job.save(update_fields=["post", "updated_at"])
+            job.current_stage = ContentJob.Stage.COMPLETED
+            job.status = ContentJob.Status.PUBLISHED
+            job.completed_at = timezone.now()
+            job.error_message = ""
+            job.save(update_fields=[
+                "post", "current_stage", "status", "completed_at", "error_message", "updated_at",
+            ])
             return {"post": post, "created": True}
+
+    def create_for_job(self, job_id):
+        """Compatibility alias; this operation now publishes, never creates a draft."""
+        return self.publish_for_job(job_id)
+
+
+ArticlePublisher = DraftCreator

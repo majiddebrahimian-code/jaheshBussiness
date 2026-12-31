@@ -92,3 +92,5 @@ Use verified_claim for paragraphs relying on verified findings and supply
 nonempty claim_ids. All other kinds must have empty claim_ids. Label
 hypothetical examples explicitly in the Persian text. Do not include an
 independent SEO package; that is handled in a later stage.
+
+Length guidance: aim for a complete, readable Persian article of roughly 900–1400 words when the supplied evidence supports it. Avoid repetition and unnecessary JSON fields. Finish every block and close the JSON object.

@@ -1,4 +1,6 @@
 import json
+import hashlib
+import pymupdf as fitz
 import ipaddress
 import socket
 from html.parser import HTMLParser
@@ -22,6 +24,10 @@ class PermanentSourceError(SourceFetchError):
 
 class TemporarySourceError(SourceFetchError):
     """Retrieval failed and may succeed on a later attempt."""
+
+
+class NoVerifiedClaimsError(ValueError):
+    """All accessible sources were checked but no claim is supported."""
 
 
 class EvidenceVerificationError(TemporarySourceError):
@@ -65,10 +71,11 @@ class _PageTextParser(HTMLParser):
 class SourceVerifier:
     """Retrieve source pages before semantic evidence verification."""
 
-    MAX_BYTES = 2_000_000
+    MAX_BYTES = 10_000_000
+    MAX_PDF_PAGES = 50
     MAX_TEXT_CHARS = 30_000
     MAX_REDIRECTS = 3
-    CACHE_VERSION = 5
+    CACHE_VERSION = 6
     MIN_TEXT_CHARS = 300
 
     def __init__(self, client=None):
@@ -189,8 +196,8 @@ class SourceVerifier:
                 seen.add(claim_id)
             if seen != expected:
                 raise ValueError("Evidence response omitted one or more claims.")
-        except (AttributeError, IndexError, KeyError, TypeError, json.JSONDecodeError) as exc:
-            raise ValueError("Malformed evidence verification response.") from exc
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+            raise EvidenceVerificationError("Malformed evidence verification response.") from exc
         return {"source_id": source["id"], "claims": items}
 
     @staticmethod
@@ -200,6 +207,8 @@ class SourceVerifier:
             raise PermanentSourceError("Only public HTTP(S) URLs are allowed.")
         if parts.username or parts.password:
             raise PermanentSourceError("URL credentials are not allowed.")
+        if parts.port not in (None, 80, 443):
+            raise PermanentSourceError("Only standard HTTP(S) ports are allowed.")
         try:
             addresses = socket.getaddrinfo(parts.hostname, parts.port, type=socket.SOCK_STREAM)
         except (socket.gaierror, ValueError, OSError) as exc:
@@ -214,7 +223,7 @@ class SourceVerifier:
         current_url = url
         headers = {
             "User-Agent": "JaheshBusinessSourceVerifier/1.0",
-            "Accept": "text/html, text/plain;q=0.9",
+            "Accept": "text/html, application/pdf;q=0.9, text/plain;q=0.8",
         }
         with requests.Session() as session:
             # Do not forward environment proxy credentials to arbitrary source URLs.
@@ -247,8 +256,14 @@ class SourceVerifier:
                         raise PermanentSourceError(f"Source returned HTTP {response.status_code}.")
 
                     content_type = response.headers.get("Content-Type", "").split(";")[0].lower()
-                    if content_type not in {"text/html", "application/xhtml+xml", "text/plain"}:
+                    if content_type not in {"text/html", "application/xhtml+xml", "text/plain", "application/pdf"}:
                         raise PermanentSourceError(f"Unsupported content type: {content_type}")
+                    if response.headers.get("Content-Length"):
+                        try:
+                            if int(response.headers["Content-Length"]) > self.MAX_BYTES:
+                                raise PermanentSourceError("Source exceeds the size limit.")
+                        except ValueError:
+                            pass
                     body = bytearray()
                     try:
                         for chunk in response.iter_content(chunk_size=8192):
@@ -261,8 +276,19 @@ class SourceVerifier:
                         raise TemporarySourceError(
                             f"Source response could not be read: {current_url}"
                         ) from exc
-                    text = body.decode(response.encoding or "utf-8", errors="replace")
-                    if content_type != "text/plain":
+                    if content_type == "application/pdf" or body.startswith(b"%PDF-"):
+                        try:
+                            with fitz.open(stream=bytes(body), filetype="pdf") as document:
+                                if document.needs_pass:
+                                    raise PermanentSourceError("Encrypted PDF is not readable.")
+                                text = "\n".join(page.get_text(sort=True) for page in list(document)[:self.MAX_PDF_PAGES])
+                        except PermanentSourceError:
+                            raise
+                        except (RuntimeError, ValueError) as exc:
+                            raise PermanentSourceError("Invalid or unreadable PDF.") from exc
+                    else:
+                        text = body.decode(response.encoding or "utf-8", errors="replace")
+                    if content_type in {"text/html", "application/xhtml+xml"}:
                         parser = _PageTextParser()
                         parser.feed(text)
                         text = parser.text()
@@ -283,6 +309,7 @@ class SourceVerifier:
                 verification_status=result["status"],
                 notes=json.dumps({
                     "cache_version": SourceVerifier.CACHE_VERSION,
+                    "report_hash": result.get("report_hash"),
                     "source_id": result["source_id"],
                     "final_url": result.get("final_url"),
                     "reason": result["reason"],
@@ -295,13 +322,14 @@ class SourceVerifier:
     @staticmethod
     def _build_further_reading(citation_sources, non_citation_sources):
         """Keep public research links not used as citations, without another request."""
-        seen = {item["url"] for item in citation_sources}
+        seen = {SourceVerifier.normalize_source_url(item["url"]) for item in citation_sources}
         reading = []
         for item in non_citation_sources:
-            if item["url"] in seen:
+            normalized = SourceVerifier.normalize_source_url(item["url"])
+            if normalized in seen:
                 continue
             reading.append({"source_id": item["source_id"], "url": item["url"]})
-            seen.add(item["url"])
+            seen.add(normalized)
         return reading
 
     def verify_job(self, job):
@@ -329,6 +357,7 @@ class SourceVerifier:
             if normalized_url in stored_sources:
                 raise ValueError(f"Duplicate stored source URL: {normalized_url}")
             stored_sources[normalized_url] = stored_source
+        report_hash = hashlib.sha256(json.dumps(report, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         results = []
         verified_claim_ids = set()
         temporary_failures = []
@@ -348,6 +377,7 @@ class SourceVerifier:
             if (isinstance(cached, dict)
                     and cached.get("cache_version") == self.CACHE_VERSION
                     and cached.get("source_id") == source_id
+                    and cached.get("report_hash") == report_hash
                     and stored.verification_status in (
                         ResearchSource.VerificationStatus.VERIFIED,
                         ResearchSource.VerificationStatus.REJECTED,
@@ -360,8 +390,9 @@ class SourceVerifier:
                     "claims": cached["claims"],
                     "final_url": cached.get("final_url"),
                 })
-                if stored.verification_status == ResearchSource.VerificationStatus.REJECTED:
-                    non_citation_sources.append({"source_id": source_id, "url": stored.url})
+                if (cached.get("final_url") and
+                        not any(item.get("verdict") == "supported" for item in cached.get("claims", []))):
+                    non_citation_sources.append({"source_id": source_id, "url": cached["final_url"]})
                 if stored.verification_status == ResearchSource.VerificationStatus.VERIFIED:
                     verified_claim_ids.update(
                         item["claim_id"] for item in cached["claims"]
@@ -380,8 +411,7 @@ class SourceVerifier:
                     "claims": [],
                     "reading_unavailable": str(exc) in {"Source returned HTTP 404.", "Source returned HTTP 410."},
                 }
-                if self.is_public_reading_url(stored.url):
-                    non_citation_sources.append({"source_id": source_id, "url": stored.url})
+                result["report_hash"] = report_hash
                 self._save_source_result(job, stored, result)
                 results.append(result)
                 continue
@@ -391,14 +421,14 @@ class SourceVerifier:
                     "url": stored.url,
                     "error": str(exc),
                 })
-                non_citation_sources.append({"source_id": source_id, "url": stored.url})
                 continue
 
             # A failed AI call is retried; completed sources are already cached.
             try:
                 evidence = self.verify_evidence(source, report, page["text"])
-            except EvidenceVerificationError as exc:
-                non_citation_sources.append({"source_id": source_id, "url": stored.url})
+            except Exception as exc:
+                if self.is_public_reading_url(page["url"]):
+                    non_citation_sources.append({"source_id": source_id, "url": page["url"]})
                 temporary_failures.append({
                     "source_id": source_id,
                     "url": stored.url,
@@ -424,10 +454,11 @@ class SourceVerifier:
                 "reason": "At least one linked claim supported." if supported else "No linked claim was supported.",
                 "claims": claims,
             }
+            result["report_hash"] = report_hash
             self._save_source_result(job, stored, result)
             results.append(result)
             if not supported:
-                non_citation_sources.append({"source_id": source_id, "url": stored.url})
+                non_citation_sources.append({"source_id": source_id, "url": page["url"]})
 
         if not verified_claim_ids:
             details = "; ".join(
@@ -436,7 +467,8 @@ class SourceVerifier:
             )
             if temporary_failures:
                 raise TemporarySourceError("No verified claims; retry required. " + details)
-            raise ValueError("No verified claims; writing remains blocked.")
+            details = "; ".join(f'{r["source_id"]} ({r["url"]}): {r["reason"]}' for r in results)
+            raise NoVerifiedClaimsError("No verified claims; writing remains blocked. " + details)
 
         citation_sources = [
             {"source_id": result["source_id"], "url": result.get("final_url") or result["url"]}
@@ -444,9 +476,19 @@ class SourceVerifier:
             if any(claim["verdict"] == "supported" for claim in result["claims"])
         ]
 
-        # Reading links are never evidence. Do not fetch them again or ask AI to
-        # recheck relevance; exclude any URL already used as a citation.
-        further_reading = self._build_further_reading(citation_sources, non_citation_sources)
+        # Reading links are recommendations, not verified evidence.
+        # Preserve every public research URL not already used as a citation,
+        # including sources the server could not retrieve or verify.
+        citation_urls = {
+            self.normalize_source_url(item["url"]) for item in citation_sources
+        }
+        reading_candidates = []
+        for source in report_sources:
+            url = source["url"]
+            if (self.is_public_reading_url(url)
+                    and self.normalize_source_url(url) not in citation_urls):
+                reading_candidates.append({"source_id": source["id"], "url": url})
+        further_reading = self._build_further_reading(citation_sources, reading_candidates)
 
         with transaction.atomic():
             locked_job = ContentJob.objects.select_for_update().get(pk=job.pk)

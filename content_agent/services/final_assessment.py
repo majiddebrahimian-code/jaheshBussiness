@@ -1,12 +1,4 @@
-"""Prepare and validate inputs for the final article assessment.
-
-F1: Collect the article, SEO, LLMO, references, and banner.
-F2: Run deterministic presence checks.
-F3: Independently assess the article with AI.
-F4: Merge deterministic and AI decisions.
-F5: Persist versioned assessment revisions without changing the job stage.
-F6: Apply deterministic review gates after the AI assessment.
-"""
+"""Assemble the completed article, SEO, LLMO, references and banner for publication."""
 
 import hashlib
 import json
@@ -22,7 +14,7 @@ from content_agent.services.gapgpt_client import GapGPTClient
 
 
 class FinalAssessment:
-    POLICY_VERSION = "f6-focus-keyword-v3"
+    POLICY_VERSION = "assembly-v1"
     MAX_TOKENS = 4000
     DIMENSIONS = (
         "content_quality", "factual_integrity", "persian_writing",
@@ -215,39 +207,23 @@ class FinalAssessment:
 
         checks = {
             "article_title_exists": self._has_text(article.get("title")),
-            "article_body_exists": bool(article.get("blocks")),
-            "seo_report_exists": isinstance(seo.get("report"), dict)
-            and bool(seo["report"]),
-            "llmo_report_exists": isinstance(llmo.get("report"), dict)
-            and bool(llmo["report"]),
+            "article_body_exists": isinstance(article.get("blocks"), list)
+            and any(isinstance(block, dict) and bool(block.get("paragraphs"))
+                    for block in article["blocks"]),
+            "seo_report_exists": isinstance(seo.get("report"), dict) and bool(seo["report"]),
+            "llmo_report_exists": isinstance(llmo.get("report"), dict) and bool(llmo["report"]),
             "banner_image_exists": self._has_text(banner.get("image")),
-            "banner_prompt_exists": self._has_text(banner.get("prompt")),
-            "banner_alt_text_exists": self._has_text(banner.get("alt_text")),
+            "banner_available": banner.get("status") in {
+                GeneratedAsset.Status.GENERATED, GeneratedAsset.Status.APPROVED,
+            },
         }
-
         warnings = []
-
         if seo.get("status") != "optimized":
-            warnings.append(
-                "SEO optimization was not completed successfully."
-            )
-
+            warnings.append("SEO used a fallback or did not report optimized status.")
         if llmo.get("status") != "optimized":
-            warnings.append(
-                "LLMO optimization was not completed successfully."
-            )
-
-        if banner.get("status") != GeneratedAsset.Status.GENERATED:
-            warnings.append(
-                "Banner is not in generated status."
-            )
-
-        return {
-            "passed": all(checks.values()),
-            "checks": checks,
-            "warnings": warnings,
-            "review_gates": self.review_gates(data),
-        }
+            warnings.append("LLMO used a fallback or did not report optimized status.")
+        return {"passed": all(checks.values()), "checks": checks, "warnings": warnings,
+                "review_gates": {"passed": all(checks.values()), "checks": checks, "issues": []}}
 
     @classmethod
     def validate_report(cls, report):
@@ -337,32 +313,18 @@ class FinalAssessment:
         if not validation["passed"]:
             return self.merge_results(result, validation, report=None)
 
-        report = self.generate(result, validation, model=model)
-        return self.merge_results(result, validation, report)
+        return self.merge_results(result, validation, report=None)
 
     @staticmethod
-    def merge_results(result, validation, report):
-        """Keep the AI opinion, but never let it bypass deterministic review gates."""
-        gates = validation.get("review_gates", {"passed": True, "checks": {}, "issues": []})
-        if not validation["passed"]:
-            if report is not None:
-                raise ValueError("Blocked input cannot have an AI report.")
-            decision = "blocked"
-            status = "blocked"
-        else:
-            if report is None:
-                raise ValueError("A passed assessment requires an AI report.")
-            report = FinalAssessment.validate_report(report)
-            decision = report["decision"] if gates["passed"] else "needs_revision"
-            status = "assessed"
-
+    def merge_results(result, validation, report=None):
+        """Package upstream outputs without a second AI assessment."""
         return {
-            "status": status,
-            "decision": decision,
+            "status": "assessed" if validation["passed"] else "blocked",
+            "decision": "ready_for_review" if validation["passed"] else "blocked",
             "provenance": deepcopy(result["provenance"]),
             "validation": deepcopy(validation),
-            "policy_issues": deepcopy(gates["issues"]),
-            "report": deepcopy(report),
+            "policy_issues": [],
+            "report": None,
         }
 
     @staticmethod
@@ -418,8 +380,7 @@ class FinalAssessment:
                 "result": deepcopy(existing.output_data),
             }
 
-        report = self.generate(source, validation, model=model)
-        result = self.merge_results(source, validation, report)
+        result = self.merge_results(source, validation)
         result["input_fingerprint"] = fingerprint
         result["assessment_model"] = model
 

@@ -88,7 +88,9 @@ class Researcher:
                 "Search the web for reliable academic and "
                 "professional sources related to this query. "
                 "Provide a factual summary and cite the sources. "
-                "Do not invent studies, statistics or URLs."
+                "Do not invent studies, statistics or URLs. "
+                "When verification feedback identifies unusable URLs, avoid them "
+                "and search for independent alternative sources."
             ),
             input_text=query,
             max_output_tokens=2000,
@@ -299,6 +301,8 @@ class Researcher:
             input_data = json.loads(input_data)
 
         query = self.generate_search_query(input_data)
+        if input_data.get("previous_verification_feedback"):
+            query += " alternative independent sources " + " ".join(input_data["previous_verification_feedback"].split())[:300]
 
         search_result = self.search_web(query)
 
@@ -398,3 +402,47 @@ class Researcher:
             )
 
         return revision
+
+    def replace_unverified_sources(self, job, feedback):
+        """Run a fresh search and archive the previous report without changing downstream contracts."""
+        analysis = job.source_post.analysis
+        input_data = {
+            "post": job.source_post.content,
+            "topic": analysis.topic,
+            "analysis": analysis.reason,
+            "content_value": analysis.content_value,
+            "previous_verification_feedback": feedback,
+        }
+        report, citations = self.research(input_data)
+        with transaction.atomic():
+            job = ContentJob.objects.select_for_update().get(pk=job.pk)
+            if job.current_stage != ContentJob.Stage.VERIFYING_SOURCES:
+                raise ValueError("Job stage changed during replacement research.")
+            current = ContentJobRevision.objects.get(
+                job=job, stage=ContentJob.Stage.RESEARCHING, iteration=1
+            )
+            # Iteration 1 remains the current report for existing Writer consumers.
+            archive_iteration = 2
+            while ContentJobRevision.objects.filter(
+                job=job, stage=ContentJob.Stage.RESEARCHING, iteration=archive_iteration
+            ).exists():
+                archive_iteration += 1
+            ContentJobRevision.objects.create(
+                job=job, stage=ContentJob.Stage.RESEARCHING,
+                iteration=archive_iteration, output_data=current.output_data,
+                feedback="Archived before replacement research.",
+            )
+            for source in report["sources"]:
+                url = self.normalize_url(source["url"])
+                ResearchSource.objects.update_or_create(
+                    job=job, url=url,
+                    defaults={
+                        "title": source["title"],
+                        "publisher": source.get("publisher", ""),
+                        "verification_status": ResearchSource.VerificationStatus.PENDING,
+                        "accessed_at": timezone.now(), "notes": "",
+                    },
+                )
+            current.output_data = {"report": report, "citations": citations}
+            current.save(update_fields=["output_data"])
+            return current

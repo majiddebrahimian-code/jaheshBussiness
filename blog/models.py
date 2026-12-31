@@ -1,5 +1,5 @@
 from django.db import models
-from django_summernote.fields import SummernoteTextField
+from .fields import ArticleBodyField
 
 # Create your models here.
 
@@ -74,7 +74,7 @@ class Post(models.Model):
         related_name="posts",
         verbose_name="دسته‌بندی",
     )
-    body = SummernoteTextField(verbose_name="متن اصلی")
+    body = ArticleBodyField(verbose_name="متن اصلی")
 
     # --- فیلدهای رسانه‌ای (اختیاری) ---
     image = models.ImageField(

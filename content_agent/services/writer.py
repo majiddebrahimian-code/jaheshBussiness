@@ -12,7 +12,7 @@ from content_agent.services.gapgpt_client import GapGPTClient
 
 
 class Writer:
-    MAX_TOKENS = 6500
+    MAX_TOKENS = 12000
 
     def __init__(self, client=None):
         self.client = client if client is not None else GapGPTClient()
@@ -233,9 +233,13 @@ class Writer:
             ],
             response_format={"type": "json_object"},
             max_tokens=self.MAX_TOKENS,
+            timeout=180,
         )
         try:
-            return json.loads(response.choices[0].message.content)
+            choice = response.choices[0]
+            if getattr(choice, "finish_reason", None) == "length":
+                raise ValueError("Writer response was truncated at the token limit.")
+            return json.loads(choice.message.content)
         except (AttributeError, IndexError, TypeError, json.JSONDecodeError) as exc:
             raise ValueError("Malformed writer response.") from exc
 

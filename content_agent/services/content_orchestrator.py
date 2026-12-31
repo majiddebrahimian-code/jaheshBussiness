@@ -1,3 +1,5 @@
+import re
+
 from django.conf import settings
 from django.db import transaction
 
@@ -6,12 +8,14 @@ from content_agent.services.article_reviewer import ArticleReviewer
 from content_agent.services.collector import Collector
 from content_agent.services.researcher import Researcher
 from content_agent.services.seo_service import SEOService
-from content_agent.services.source_verifier import SourceVerifier
+from content_agent.services.source_verifier import (
+    SourceVerifier, TemporarySourceError, NoVerifiedClaimsError,
+)
 from content_agent.services.writer import Writer
 from content_agent.services.llmo_service import LLMOService
 from content_agent.services.banner_maker import BannerMaker
 from content_agent.services.final_assessment import FinalAssessment
-from content_agent.services.draft_creator import DraftCreator
+from content_agent.services.draft_creator import ArticlePublisher
 
 
 class ContentOrchestrator:
@@ -56,7 +60,7 @@ class ContentOrchestrator:
             account=account,
             limit=research_limit if final_assessment_limit is None else final_assessment_limit,
         )
-        draft_result = self.process_pending_drafts(
+        publication_result = self.process_pending_publications(
             account=account, limit=research_limit if draft_limit is None else draft_limit,
         )
         return {
@@ -68,7 +72,7 @@ class ContentOrchestrator:
             "llmo": llmo_result,
             "banners": banner_result,
             "final_assessments": final_result,
-            "drafts": draft_result,
+            "publications": publication_result,
         }
 
     def process_pending_research(self, account=None, limit=10):
@@ -167,40 +171,68 @@ class ContentOrchestrator:
         return result
 
     def process_source_verification_job(self, job_id):
-        """Claim a verification job, run verification, and release it."""
-
+        """Verify sources, retry transient errors, and replace unusable research."""
+        prefix = re.compile(r"^\[source-recovery research=(\d+) temporary=(\d+)\]\s*")
         with transaction.atomic():
             job = ContentJob.objects.select_for_update().get(pk=job_id)
-
-            if (
-                job.status != ContentJob.Status.PENDING
-                or job.current_stage != ContentJob.Stage.VERIFYING_SOURCES
-            ):
+            if (job.status != ContentJob.Status.PENDING
+                    or job.current_stage != ContentJob.Stage.VERIFYING_SOURCES):
                 return "skipped"
-
+            match = prefix.match(job.error_message or "")
+            research_attempts, temporary_attempts = map(int, match.groups()) if match else (0, 0)
             job.status = ContentJob.Status.PROCESSING
-            job.error_message = ""
-            job.save(update_fields=["status", "error_message", "updated_at"])
+            job.save(update_fields=["status", "updated_at"])
+
+        max_research = getattr(settings, "CONTENT_SOURCE_RESEARCH_RETRIES", 2)
+        max_temporary = getattr(settings, "CONTENT_SOURCE_TEMPORARY_RETRIES", 3)
+
+        def release(status, message):
+            with transaction.atomic():
+                locked = ContentJob.objects.select_for_update().get(pk=job_id)
+                if locked.status == ContentJob.Status.PROCESSING:
+                    locked.status = status
+                    locked.error_message = (
+                        f"[source-recovery research={research_attempts} temporary={temporary_attempts}] {message}"
+                    )
+                    locked.save(update_fields=["status", "error_message", "updated_at"])
 
         try:
             SourceVerifier().verify_job(job)
+        except TemporarySourceError as exc:
+            temporary_attempts += 1
+            if temporary_attempts < max_temporary:
+                release(ContentJob.Status.PENDING, str(exc))
+                return "failed"
+            # A repeatedly inaccessible source may be replaced by a fresh search.
+            verification_error = str(exc)
+        except NoVerifiedClaimsError as exc:
+            verification_error = str(exc)
         except Exception as exc:
+            release(ContentJob.Status.PENDING, str(exc))
+            return "failed"
+        else:
             with transaction.atomic():
-                job = ContentJob.objects.select_for_update().get(pk=job_id)
-                if job.status == ContentJob.Status.PROCESSING:
-                    job.status = ContentJob.Status.PENDING
-                    job.error_message = str(exc)
-                    job.save(update_fields=["status", "error_message", "updated_at"])
+                locked = ContentJob.objects.select_for_update().get(pk=job_id)
+                if locked.status == ContentJob.Status.PROCESSING:
+                    locked.status = ContentJob.Status.PENDING
+                    locked.error_message = ""
+                    locked.save(update_fields=["status", "error_message", "updated_at"])
+            return "completed"
+
+        if research_attempts >= max_research:
+            release(ContentJob.Status.FAILED, "Source recovery exhausted: " + verification_error)
             return "failed"
 
-        with transaction.atomic():
-            job = ContentJob.objects.select_for_update().get(pk=job_id)
-            if job.status == ContentJob.Status.PROCESSING:
-                job.status = ContentJob.Status.PENDING
-                job.error_message = ""
-                job.save(update_fields=["status", "error_message", "updated_at"])
-
-        return "completed"
+        research_attempts += 1
+        try:
+            Researcher().replace_unverified_sources(job, verification_error)
+        except Exception as exc:
+            release(ContentJob.Status.PENDING if research_attempts < max_research else ContentJob.Status.FAILED,
+                    "Replacement research failed: " + str(exc))
+            return "failed"
+        temporary_attempts = 0
+        release(ContentJob.Status.PENDING, "Replacement research completed; awaiting verification.")
+        return "failed"
 
     @staticmethod
     def _article_options(writer_model=None, reviewer_model=None, max_review_rounds=None):
@@ -557,10 +589,14 @@ class ContentOrchestrator:
             account, limit, ContentJob.Stage.FINAL_ASSESSMENT, self.process_final_assessment_job
         )
 
-    def process_pending_drafts(self, account=None, limit=10):
+    def process_pending_publications(self, account=None, limit=10):
+        # Existing stage retained as the publication entry point; no migration required.
         return self._process_pending_pipeline_stage(
-            account, limit, ContentJob.Stage.DRAFT_CREATION, self.process_draft_job
+            account, limit, ContentJob.Stage.DRAFT_CREATION, self.process_publication_job
         )
+
+    def process_pending_drafts(self, account=None, limit=10):
+        return self.process_pending_publications(account, limit)
 
     def process_banner_job(self, job_id):
         stage = ContentJob.Stage.BANNER
@@ -590,35 +626,35 @@ class ContentOrchestrator:
             if revision.pk is None or output.get("status") != "assessed":
                 raise ValueError("Final assessment was not persisted.")
             decision = output.get("decision")
-            if decision == "ready_for_review":
+            if decision in {"ready_for_review", "needs_revision"}:
+                if not output.get("validation", {}).get("passed"):
+                    raise ValueError("Final assessment validation did not pass.")
                 self._finish_pipeline_job(
                     job_id, stage, ContentJob.Stage.DRAFT_CREATION, ContentJob.Status.PENDING
                 )
                 return "completed"
-            if decision == "needs_revision":
-                self._finish_pipeline_job(
-                    job_id, stage, stage, ContentJob.Status.FAILED,
-                    "Final assessment requires revision; draft was not created."
-                )
-                return "failed"
             raise ValueError("Unknown final assessment decision: %s" % decision)
         except Exception as exc:
             self._release_article_job(job_id, str(exc))
             return "failed"
 
-    def process_draft_job(self, job_id):
+    def process_publication_job(self, job_id):
         stage = ContentJob.Stage.DRAFT_CREATION
         if self._claim_pipeline_job(job_id, stage) is None:
             return "skipped"
         try:
-            result = DraftCreator().create_for_job(job_id)
+            result = ArticlePublisher().publish_for_job(job_id)
             post = result["post"]
             if post.pk is None:
-                raise ValueError("Draft post was not persisted.")
-            self._finish_pipeline_job(
-                job_id, stage, ContentJob.Stage.APPROVAL, ContentJob.Status.AWAITING_APPROVAL
-            )
+                raise ValueError("Published post was not persisted.")
+            job = ContentJob.objects.get(pk=job_id)
+            if (job.post_id != post.pk or job.status != ContentJob.Status.PUBLISHED
+                    or job.current_stage != ContentJob.Stage.COMPLETED):
+                raise ValueError("Article publication was not finalized.")
             return "completed"
         except Exception as exc:
             self._release_article_job(job_id, str(exc))
             return "failed"
+
+    def process_draft_job(self, job_id):
+        return self.process_publication_job(job_id)
