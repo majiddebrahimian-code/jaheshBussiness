@@ -32,7 +32,7 @@ class SourceVerifierUnitTests(SimpleTestCase):
     def mock_response(self, claims):
         self.client.chat.return_value = SimpleNamespace(
             choices=[SimpleNamespace(message=SimpleNamespace(
-                content=json.dumps({"claims": claims})
+                content=json.dumps({"claims": claims, "relevant": True, "source_summary": "Relevant source."})
             ))]
         )
 
@@ -56,16 +56,18 @@ class SourceVerifierUnitTests(SimpleTestCase):
         self.assertEqual(result["claims"][0]["verdict"], "supported")
         self.client.chat.assert_called_once()
 
-    def test_rejects_fabricated_quote(self):
+    def test_fabricated_quote_does_not_support_claim_but_keeps_relevance(self):
         self.mock_response([{
             "claim_id": "key_findings:0", "verdict": "supported",
             "evidence_quote": "Invented quotation",
             "reason": "Claim is supported.",
         }])
-        with self.assertRaises(EvidenceVerificationError):
-            self.verifier.verify_evidence(
-                self.source, self.report, "Actual page content."
-            )
+        result = self.verifier.verify_evidence(
+            self.source, self.report, "Actual page content."
+        )
+        self.assertTrue(result["relevant"])
+        self.assertEqual(result["claims"][0]["verdict"], "unclear")
+        self.assertEqual(result["claims"][0]["evidence_quote"], "")
 
     def test_unsupported_claim_can_have_empty_quote(self):
         self.mock_response([{
@@ -86,6 +88,30 @@ class SourceVerifierUnitTests(SimpleTestCase):
                    return_value=session), patch.object(self.verifier, "validate_url"):
             with self.assertRaises(TemporarySourceError):
                 self.verifier.fetch_page(self.source["url"])
+
+
+    def test_conceptual_support_does_not_require_identical_sentence(self):
+        self.mock_response([{
+            "claim_id": "key_findings:0", "verdict": "supported",
+            "evidence_quote": "", "reason": "The source supports the same concept.",
+        }])
+        result = self.verifier.verify_evidence(
+            self.source, self.report, "Open questions encourage discussion."
+        )
+        self.assertEqual(result["claims"][0]["verdict"], "supported")
+        prompt = self.client.chat.call_args.kwargs["messages"][0]["content"]
+        self.assertIn("not word-for-word similarity", prompt)
+
+    def test_numeric_claim_without_quote_is_not_verified(self):
+        self.report["key_findings"][0]["finding"] = "Sales increased by 40 percent."
+        self.mock_response([{
+            "claim_id": "key_findings:0", "verdict": "supported",
+            "evidence_quote": "", "reason": "The source supports the concept.",
+        }])
+        result = self.verifier.verify_evidence(
+            self.source, self.report, "The source discusses sales growth."
+        )
+        self.assertEqual(result["claims"][0]["verdict"], "unclear")
 
 
 class SourceVerifierJobTests(TestCase):
@@ -141,8 +167,8 @@ class SourceVerifierJobTests(TestCase):
 
     def test_verified_claim_advances_to_writing(self):
         self.verify.side_effect = [
-            {"claims": [self.claim("key_findings:0")]},
-            {"claims": [self.claim("key_findings:1", "unsupported")]},
+            {"claims": [self.claim("key_findings:0")], "relevant": True, "source_summary": "Relevant source."},
+            {"claims": [self.claim("key_findings:1", "unsupported")], "relevant": False, "source_summary": "Irrelevant source."},
         ]
         revision = self.verifier.verify_job(self.job)
         self.job.refresh_from_db()
@@ -192,15 +218,11 @@ class SourceVerifierJobTests(TestCase):
 
         def verify(source, report, text):
             sid = source["id"]
-            if sid in {"S3", "S7"}:
-                raise EvidenceVerificationError(
-                    f"Evidence quote is not present in source {sid}."
-                )
             index = list(source_urls).index(sid)
             return {"claims": [self.claim(
                 f"key_findings:{index}",
                 "supported" if sid in {"S2", "S6"} else "unsupported",
-            )]}
+            )], "relevant": sid in {"S2", "S6"}, "source_summary": "Test source summary."}
 
         self.fetch.side_effect = fetch
         self.verify.side_effect = verify
@@ -208,62 +230,62 @@ class SourceVerifierJobTests(TestCase):
         citations = {item["source_id"] for item in output["citation_sources"]}
         reading = {item["source_id"] for item in output["further_reading"]}
         self.assertSetEqual(citations, {"S2", "S6"})
-        self.assertSetEqual(reading, {"S1", "S3", "S4", "S5", "S7"})
+        self.assertSetEqual(reading, {"S3", "S7"})
         self.assertTrue(citations.isdisjoint(reading))
-        self.assertSetEqual(citations | reading, set(source_urls))
+        self.assertSetEqual({x["source_id"] for x in output["unverified_sources"]}, {"S1", "S4", "S5"})
         self.assertEqual(len(output["citation_sources"]), 2)
-        self.assertEqual(len(output["further_reading"]), 5)
+        self.assertEqual(len(output["further_reading"]), 2)
         self.assertEqual(self.fetch.call_count, 7)
         self.assertEqual(self.verify.call_count, 4)
 
-    def test_no_supported_claim_blocks_writing(self):
+    def test_relevant_sources_without_supported_claims_advance_to_writing(self):
         self.verify.side_effect = [
-            {"claims": [self.claim("key_findings:0", "unsupported")]},
-            {"claims": [self.claim("key_findings:1", "unclear")]},
+            {"claims": [self.claim("key_findings:0", "unsupported")], "relevant": True, "source_summary": "Relevant source."},
+            {"claims": [self.claim("key_findings:1", "unclear")], "relevant": True, "source_summary": "Relevant source."},
         ]
-        with self.assertRaisesMessage(ValueError, "No verified claims"):
-            self.verifier.verify_job(self.job)
+        revision = self.verifier.verify_job(self.job)
         self.job.refresh_from_db()
-        self.assertEqual(self.job.current_stage, ContentJob.Stage.VERIFYING_SOURCES)
-        self.assertFalse(ContentJobRevision.objects.filter(
-            job=self.job, stage=ContentJob.Stage.VERIFYING_SOURCES
-        ).exists())
+        self.assertEqual(self.job.current_stage, ContentJob.Stage.WRITING)
+        self.assertEqual(revision.output_data["verified_claim_ids"], [])
+        self.assertEqual([s["source_id"] for s in revision.output_data["citation_sources"]], ["S1", "S2"])
 
     def test_timeout_does_not_become_citation(self):
         self.fetch.side_effect = [
             {"url": self.sources[0].url, "text": "Test evidence"},
             TemporarySourceError("timeout"),
         ]
-        self.verify.return_value = {"claims": [self.claim("key_findings:0")]}
+        self.verify.return_value = {"claims": [self.claim("key_findings:0")], "relevant": True, "source_summary": "Relevant source."}
         revision = self.verifier.verify_job(self.job)
         self.sources[1].refresh_from_db()
         self.assertEqual(self.sources[1].verification_status, ResearchSource.VerificationStatus.PENDING)
         self.assertEqual([s["source_id"] for s in revision.output_data["citation_sources"]], ["S1"])
         self.assertEqual([s["source_id"] for s in revision.output_data["unverified_sources"]], ["S2"])
-        self.assertEqual([s["source_id"] for s in revision.output_data["further_reading"]], ["S2"])
+        self.assertEqual(revision.output_data["further_reading"], [])
 
-    def test_invalid_quote_becomes_further_reading(self):
+    def test_evidence_api_failure_stays_unverified_not_broken(self):
         self.verify.side_effect = [
-            {"claims": [self.claim("key_findings:0")]},
-            EvidenceVerificationError("Fabricated quote"),
+            {"claims": [self.claim("key_findings:0")], "relevant": True, "source_summary": "Relevant source."},
+            EvidenceVerificationError("Malformed evidence response"),
         ]
         revision = self.verifier.verify_job(self.job)
         self.assertEqual([s["source_id"] for s in revision.output_data["citation_sources"]], ["S1"])
-        self.assertEqual([s["source_id"] for s in revision.output_data["further_reading"]], ["S2"])
+        self.assertEqual(revision.output_data["further_reading"], [])
+        self.assertEqual([s["source_id"] for s in revision.output_data["unverified_sources"]], ["S2"])
 
     def test_public_404_becomes_further_reading(self):
         self.fetch.side_effect = [
             {"url": self.sources[0].url, "text": "Test evidence"},
             PermanentSourceError("Source returned HTTP 404."),
         ]
-        self.verify.return_value = {"claims": [self.claim("key_findings:0")]}
+        self.verify.return_value = {"claims": [self.claim("key_findings:0")], "relevant": True, "source_summary": "Relevant source."}
         revision = self.verifier.verify_job(self.job)
         self.assertEqual([s["source_id"] for s in revision.output_data["further_reading"]], ["S2"])
+        self.assertFalse(revision.output_data["further_reading"][0]["clickable"])
 
     def test_cached_rejected_source_stays_in_further_reading(self):
         self.verify.side_effect = [
-            {"claims": [self.claim("key_findings:0")]},
-            {"claims": [self.claim("key_findings:1", "unsupported")]},
+            {"claims": [self.claim("key_findings:0")], "relevant": True, "source_summary": "Relevant source."},
+            {"claims": [self.claim("key_findings:1", "unsupported")], "relevant": False, "source_summary": "Irrelevant source."},
         ]
         first = self.verifier.verify_job(self.job)
         ContentJobRevision.objects.filter(pk=first.pk).delete()
@@ -304,7 +326,7 @@ class SourceVerifierJobTests(TestCase):
             {"url": self.sources[0].url, "text": "Test evidence"},
             TemporarySourceError("timeout"),
         ]
-        self.verify.return_value = {"claims": [self.claim("key_findings:0")]}
+        self.verify.return_value = {"claims": [self.claim("key_findings:0")], "relevant": True, "source_summary": "Relevant source."}
         self.verifier.verify_job(self.job)
         # Reopen only for testing the per-source cache, not a production workflow.
         ContentJobRevision.objects.filter(
@@ -315,7 +337,7 @@ class SourceVerifierJobTests(TestCase):
         self.fetch.reset_mock()
         self.verify.reset_mock()
         self.fetch.side_effect = lambda url: {"url": url, "text": "Test evidence"}
-        self.verify.return_value = {"claims": [self.claim("key_findings:1")]}
+        self.verify.return_value = {"claims": [self.claim("key_findings:1")], "relevant": True, "source_summary": "Relevant source."}
         revision = self.verifier.verify_job(self.job)
         self.fetch.assert_called_once_with(self.sources[1].url)
         self.verify.assert_called_once()

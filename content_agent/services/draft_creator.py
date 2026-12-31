@@ -108,9 +108,9 @@ class DraftCreator:
                 parts.append("<p>" + str(escape(text)) + "".join(str(marker) for marker in markers) + "</p>")
         if not any(isinstance(b, dict) and b.get("paragraphs") for b in article["blocks"]):
             raise ValueError("Article body is empty.")
-        if used:
+        if references:
             parts.append("<h2>منابع</h2><ol>")
-            for number in sorted(used):
+            for number in sorted(references):
                 title, url = references[number]
                 parts.append(format_html(
                     '<li id="reference-{}"><a href="{}" target="_blank" rel="noopener noreferrer">{}</a></li>',
@@ -128,10 +128,15 @@ class DraftCreator:
                 if url in seen:
                     continue
                 seen.add(url)
-                items.append(format_html(
-                    '<li><a href="{}" target="_blank" rel="noopener noreferrer">{}</a></li>',
-                    url, title,
-                ))
+                publisher = source.get("publisher", "")
+                label = title + (f" — {publisher}" if publisher else "")
+                if source.get("clickable", True):
+                    items.append(format_html(
+                        '<li><a href="{}" target="_blank" rel="noopener noreferrer">{}</a></li>',
+                        url, label,
+                    ))
+                else:
+                    items.append(format_html('<li>{}</li>', label))
             if items:
                 parts.append("<h2>مطالعه بیشتر</h2><ul>")
                 parts.extend(items)

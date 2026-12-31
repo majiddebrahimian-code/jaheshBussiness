@@ -29,12 +29,13 @@ class FinalAssessmentMergeTests(SimpleTestCase):
         self.source = {"provenance": {"job_id": 24}}
         self.validation = {"passed": True, "checks": {}, "warnings": []}
 
-    def test_ai_decision_is_preserved(self):
+    def test_assembly_does_not_repeat_ai_review(self):
         result = self.service.merge_results(
             self.source, self.validation, report(self.service, "needs_revision")
         )
-        self.assertEqual(result["decision"], "needs_revision")
+        self.assertEqual(result["decision"], "ready_for_review")
         self.assertEqual(result["status"], "assessed")
+        self.assertIsNone(result["report"])
 
     def test_blocked_input_has_no_report(self):
         self.validation["passed"] = False
@@ -96,7 +97,7 @@ class FinalAssessmentPersistenceTests(TestCase):
         self.assertTrue(first["created"])
         self.assertFalse(second["created"])
         self.assertEqual(first["revision"].pk, second["revision"].pk)
-        self.service.generate.assert_called_once()
+        self.service.generate.assert_not_called()
 
     def test_force_creates_new_iteration(self):
         first = self.service.assess_job(self.job.pk)
@@ -118,11 +119,12 @@ class FinalAssessmentPersistenceTests(TestCase):
         self.assertFalse(ContentJobRevision.objects.filter(job=self.job).exists())
         self.service.generate.assert_not_called()
 
-    def test_api_failure_does_not_save_revision(self):
+    def test_assembly_does_not_call_ai_even_if_client_would_fail(self):
         self.service.generate.side_effect = ValueError("API failure")
-        with self.assertRaises(ValueError):
-            self.service.assess_job(self.job.pk)
-        self.assertFalse(ContentJobRevision.objects.filter(job=self.job).exists())
+        result = self.service.assess_job(self.job.pk)
+        self.assertTrue(result["created"])
+        self.assertTrue(ContentJobRevision.objects.filter(job=self.job).exists())
+        self.service.generate.assert_not_called()
 
     def test_stale_input_is_not_saved(self):
         changed = {

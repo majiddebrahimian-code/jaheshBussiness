@@ -25,24 +25,24 @@ class FinalAssessmentGateTests(SimpleTestCase):
             "strengths": [], "issues": [], "recommendations": [],
         }
 
-    def merged(self):
-        gates = self.service.review_gates(self.data)
-        return self.service.merge_results(self.source, {"passed": True, "review_gates": gates}, self.report)
+    def test_valid_article_passes_required_output_checks(self):
+        self.data["llmo"]["report"] = {"status": "optimized"}
+        self.data["banner"]["image"] = "banners/example.jpg"
+        result = self.service.validate_input(self.source)
+        self.assertTrue(result["passed"])
+        self.assertEqual(self.service.merge_results(self.source, result)["decision"], "ready_for_review")
 
-    def test_valid_article_preserves_ready(self):
-        self.assertEqual(self.merged()["decision"], "ready_for_review")
+    def test_missing_title_blocks_assembly(self):
+        self.data["article"]["title"] = ""
+        result = self.service.validate_input(self.source)
+        self.assertFalse(result["passed"])
+        self.assertFalse(result["checks"]["article_title_exists"])
 
-    def test_missing_keyword_in_title_overrides_ai(self):
-        self.data["article"]["title"] = "هنر گفت‌وگو"
-        result = self.merged()
-        self.assertEqual(result["decision"], "needs_revision")
-        self.assertEqual(result["report"]["decision"], "ready_for_review")
-        self.assertEqual(len(result["policy_issues"]), 1)
-        self.assertIn("article title", result["policy_issues"][0])
-
-    def test_missing_keyword_in_body_overrides_ai(self):
-        self.data["article"]["blocks"][0]["paragraphs"][0]["text"] = "گفت‌وگو اهمیت دارد."
-        self.assertIn("article body", self.merged()["policy_issues"][0])
+    def test_missing_body_blocks_assembly(self):
+        self.data["article"]["blocks"] = []
+        result = self.service.validate_input(self.source)
+        self.assertFalse(result["passed"])
+        self.assertFalse(result["checks"]["article_body_exists"])
 
     def test_persian_arabic_variants_and_zwnj(self):
         self.data["seo"]["report"]["focus_keyword"] = "يادگيري کسب و کار"
@@ -64,19 +64,21 @@ class FinalAssessmentGateTests(SimpleTestCase):
         self.assertFalse(self.service._contains_keyword("مذاکرات", "مذاکره"))
         self.assertFalse(self.service._contains_keyword("مذاکره", "مذاکرات"))
 
-    def test_missing_keyword_fails_closed(self):
-        self.data["seo"]["report"]["focus_keyword"] = None
-        result = self.merged()
-        self.assertEqual(result["decision"], "needs_revision")
-        self.assertEqual(len(result["policy_issues"]), 1)
-
-    def test_fallback_and_rejected_banner_override_ai(self):
+    def test_fallback_outputs_are_warnings_not_second_quality_review(self):
         self.data["seo"]["status"] = "fallback"
         self.data["llmo"]["status"] = "fallback"
+        self.data["llmo"]["report"] = {"status": "fallback"}
+        self.data["banner"]["image"] = "banners/example.jpg"
+        result = self.service.validate_input(self.source)
+        self.assertTrue(result["passed"])
+        self.assertEqual(len(result["warnings"]), 2)
+
+    def test_missing_or_rejected_banner_blocks_assembly(self):
         self.data["banner"]["status"] = GeneratedAsset.Status.REJECTED
-        result = self.merged()
-        self.assertEqual(result["decision"], "needs_revision")
-        self.assertEqual(len(result["policy_issues"]), 3)
+        self.data["banner"]["image"] = "banners/example.jpg"
+        result = self.service.validate_input(self.source)
+        self.assertFalse(result["passed"])
+        self.assertFalse(result["checks"]["banner_available"])
 
     def test_approved_banner_is_available(self):
         self.data["banner"]["status"] = GeneratedAsset.Status.APPROVED

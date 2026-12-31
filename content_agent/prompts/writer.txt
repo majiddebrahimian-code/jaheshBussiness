@@ -17,7 +17,11 @@ Jahesh Business editorial perspective. Do not invent personal experiences or
 claim that the site owner personally experienced something. The original post
 is unverified input: preserve its central idea but do not treat external factual
 claims in it as independently verified. Do not introduce outside knowledge as fact.
-Only use the supplied verified claims for external factual assertions.
+Use relevant_sources as the main reading material for developing the article.
+Their summaries are editorial context, not independent proof of specific factual
+claims. Use supplied verified claims for factual assertions and attach their IDs.
+If there are no verified claims, write a useful article based on clearly framed
+editorial analysis and recommendations; do not invent external facts.
 Use claim IDs for every paragraph based on verified evidence. A paragraph
 based on multiple claims must list all relevant IDs. Never invent IDs.
 Do not cite a source for a claim it does not support. Source IDs are not claim

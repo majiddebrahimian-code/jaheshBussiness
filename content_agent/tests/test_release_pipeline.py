@@ -1,4 +1,5 @@
 from unittest.mock import Mock
+from types import SimpleNamespace
 from django.test import SimpleTestCase
 from content_agent.services.final_assessment import FinalAssessment
 from content_agent.services.writer import Writer
@@ -24,9 +25,9 @@ class ReleasePipelineTests(SimpleTestCase):
 
     def test_writer_rejects_truncated_response_explicitly(self):
         client = Mock()
-        response = Mock()
-        response.choices[0].finish_reason = "length"
-        response.choices[0].message.content = '{"title":'
+        response = SimpleNamespace(choices=[SimpleNamespace(
+            finish_reason="length", message=SimpleNamespace(content='{"title":')
+        )])
         client.chat.return_value = response
         with self.assertRaisesRegex(ValueError, "truncated"):
             Writer(client=client).generate({})

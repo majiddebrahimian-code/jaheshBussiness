@@ -86,8 +86,8 @@ class Writer:
         verified = verification.output_data
         claim_map = self._claim_map(report)
         allowed = set(verified["verified_claim_ids"])
-        if not allowed or not allowed.issubset(claim_map):
-            raise ValueError("Invalid or empty verified claim IDs.")
+        if not allowed.issubset(claim_map):
+            raise ValueError("Invalid verified claim IDs.")
 
         source_map = {source["id"]: source for source in report["sources"]}
         evidence_map = {claim_id: [] for claim_id in allowed}
@@ -131,7 +131,7 @@ class Writer:
                 "publisher": source_map[source_id].get("publisher", ""),
                 "url": citation_urls[source_id],
             }
-            for source_id in used_source_ids
+            for source_id in citation_urls
         }
 
         # Reading links are never supplied as factual evidence to the model.
@@ -146,7 +146,9 @@ class Writer:
                 reading.append({
                     "source_id": source_id,
                     "title": source_map[source_id]["title"],
+                    "publisher": source_map[source_id].get("publisher", ""),
                     "url": url,
+                    "clickable": item.get("clickable", True),
                 })
                 seen.add(url)
 
@@ -154,6 +156,15 @@ class Writer:
             "post": job.source_post.content,
             "topic": analysis.topic,
             "verified_claims": verified_claims,
+            "relevant_sources": [
+                {
+                    "source_id": item["source_id"],
+                    "title": source_map[item["source_id"]]["title"],
+                    "publisher": source_map[item["source_id"]].get("publisher", ""),
+                    "summary": item.get("source_summary", ""),
+                }
+                for item in verified.get("relevant_sources", [])
+            ],
         }, citations, reading
 
     @staticmethod
@@ -216,7 +227,7 @@ class Writer:
             or body_paragraphs < 2
         ):
             raise ValueError("Draft must contain an introduction, body with at least two paragraphs, and conclusion.")
-        if not used_claims:
+        if allowed_claim_ids and not used_claims:
             raise ValueError("Draft does not use any verified claims.")
         return used_claims
 

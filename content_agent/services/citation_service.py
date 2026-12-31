@@ -35,6 +35,15 @@ class CitationService:
                     citation_numbers.append(numbers[source_id])
                 paragraphs.append({**paragraph, "citation_numbers": sorted(citation_numbers)})
             blocks.append({**block, "paragraphs": paragraphs})
+        # Keep every relevant source in the main reference list, even if the
+        # model did not attach an inline claim to it.
+        for source_id, source in citation_map.items():
+            if source_id not in numbers:
+                reference = dict(source)
+                if not reference.get("title") or not reference.get("url"):
+                    raise ValueError(f"Incomplete citation: {source_id}")
+                reference["number"] = len(references) + 1
+                references.append(reference)
         return {**draft, "blocks": blocks}, references
 
     @staticmethod
@@ -61,5 +70,10 @@ class CitationService:
         if further_reading:
             parts.append("مطالعه بیشتر")
             for source in further_reading:
-                parts.append(f"{source['title']}\n{source['url']}")
+                label = source["title"]
+                if source.get("publisher"):
+                    label += f" — {source['publisher']}"
+                if source.get("clickable", True):
+                    label += f"\n{source['url']}"
+                parts.append(label)
         return "\n\n".join(parts)
