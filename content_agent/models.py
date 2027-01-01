@@ -514,3 +514,6 @@ class NotificationLog(models.Model):
     def __str__(self):
         return f"{self.job_id} - {self.notification_type} - {self.status}"
 
+
+# Registered with Django and kept separate from the existing pipeline models.
+from .scheduling_models import AgentExecution, AgentScheduleLease

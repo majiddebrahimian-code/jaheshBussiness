@@ -25,17 +25,30 @@ class ContentOrchestrator:
         self, account, research_limit=10, article_limit=None,
         writer_model=None, reviewer_model=None, max_review_rounds=None,
         seo_limit=None, seo_model=None, llmo_limit=None, llmo_model=None,
-        banner_limit=None, final_assessment_limit=None, draft_limit=None,
+        banner_limit=None, final_assessment_limit=None, draft_limit=None, guard=None, continue_on_collection_error=False,
     ):
-        collection_result = Collector().collect(account)
+        if guard:
+            guard()
+        try:
+            collection_result = Collector().collect(account, guard=guard) if guard else Collector().collect(account)
+        except Exception as exc:
+            if not continue_on_collection_error:
+                raise
+            collection_result = {"failed": 1, "error": str(exc)}
+        if guard:
+            guard()
         research_result = self.process_pending_research(
             account=account,
             limit=research_limit,
         )
+        if guard:
+            guard()
         verification_result = self.process_pending_source_verification(
             account=account,
             limit=research_limit,
         )
+        if guard:
+            guard()
         article_result = self.process_pending_articles(
             account=account,
             limit=research_limit if article_limit is None else article_limit,
@@ -43,23 +56,33 @@ class ContentOrchestrator:
             reviewer_model=reviewer_model,
             max_review_rounds=max_review_rounds,
         )
+        if guard:
+            guard()
         seo_result = self.process_pending_seo(
             account=account,
             limit=research_limit if seo_limit is None else seo_limit,
             model=seo_model,
         )
+        if guard:
+            guard()
         llmo_result = self.process_pending_llmo(
             account=account,
             limit=research_limit if llmo_limit is None else llmo_limit,
             model=llmo_model,
         )
+        if guard:
+            guard()
         banner_result = self.process_pending_banners(
             account=account, limit=research_limit if banner_limit is None else banner_limit,
         )
+        if guard:
+            guard()
         final_result = self.process_pending_final_assessments(
             account=account,
             limit=research_limit if final_assessment_limit is None else final_assessment_limit,
         )
+        if guard:
+            guard()
         publication_result = self.process_pending_publications(
             account=account, limit=research_limit if draft_limit is None else draft_limit,
         )

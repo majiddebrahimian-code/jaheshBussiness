@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 from django.contrib.messages import constants as messages
 import os
 
@@ -178,3 +178,10 @@ SUMMERNOTE_CONFIG = {
 }
 
 
+
+# Content-agent scheduler. Environment values are integer seconds/counts.
+CONTENT_AGENT_INTERVAL_SECONDS = int(os.getenv("CONTENT_AGENT_INTERVAL_SECONDS", "86400"))
+CONTENT_AGENT_POLL_SECONDS = int(os.getenv("CONTENT_AGENT_POLL_SECONDS", "60"))
+CONTENT_AGENT_LEASE_SECONDS = int(os.getenv("CONTENT_AGENT_LEASE_SECONDS", "3600"))
+CONTENT_AGENT_TIMELINE_WINDOW = int(os.getenv("CONTENT_AGENT_TIMELINE_WINDOW", "100"))
+CONTENT_AGENT_RUN_LIMIT = int(os.getenv("CONTENT_AGENT_RUN_LIMIT", "10"))

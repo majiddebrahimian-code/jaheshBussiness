@@ -1,5 +1,6 @@
 from email.utils import parsedate_to_datetime
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -7,6 +8,10 @@ from django.utils import timezone
 from content_agent.models import ContentAnalysis, SourceAccount, SourcePost
 from content_agent.services.one_api_client import OneAPIClient
 from content_agent.services.content_analyzer import ContentAnalyzer
+
+
+class IncompleteTimelineError(RuntimeError):
+    """The provider's bounded response cannot cover the checkpoint."""
 
 
 class Collector:
@@ -41,7 +46,7 @@ class Collector:
         valid_tweets.sort(key=lambda item: item[1], reverse=True)
         return raw_tweets, valid_tweets
 
-    def collect(self, account: SourceAccount):
+    def collect(self, account: SourceAccount, guard=None):
         if not account.is_active:
             raise ValueError("Source account is not active.")
         if not account.external_id:
@@ -62,8 +67,28 @@ class Collector:
                 if previous_fetch < published_at <= fetch_started_at
             ]
 
+        # OneAPI exposes only a bounded latest-tweets response in this client.
+        # Never advance over a gap that we can detect. A full response whose
+        # oldest post is newer than the checkpoint may have omitted older posts.
+        window = getattr(settings, "CONTENT_AGENT_TIMELINE_WINDOW", 100)
+        if not isinstance(window, int) or window < 1:
+            raise ValueError("CONTENT_AGENT_TIMELINE_WINDOW must be positive.")
+        if len(raw_tweets) >= window:
+            if previous_fetch is not None and valid_tweets[-1][1] > previous_fetch:
+                raise IncompleteTimelineError(
+                    "OneAPI response does not reach the last successful checkpoint; "
+                    "checkpoint unchanged. Recover the missing posts before retrying."
+                )
+            if previous_fetch is None and account.initial_fetch_count > len(valid_tweets):
+                raise IncompleteTimelineError("Initial fetch count exceeds the returned timeline.")
+
+        if guard:
+            guard()
         created_count = 0
         with transaction.atomic():
+            current = SourceAccount.objects.select_for_update().get(pk=account.pk)
+            if current.last_fetched_at != previous_fetch:
+                raise RuntimeError("Collection checkpoint changed during fetch; retry required.")
             for tweet, published_at in selected:
                 tweet_id = str(tweet["id_str"])
                 _, created = SourcePost.objects.get_or_create(
@@ -91,6 +116,8 @@ class Collector:
         ).order_by("published_at", "pk")
         analyzed_count = skipped_count = failed_count = 0
         for source_post in pending_posts:
+            if guard:
+                guard()
             try:
                 _, processed = ContentAnalyzer().analyze_post(source_post)
                 if processed:

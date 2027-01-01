@@ -9,3 +9,17 @@ services:
       - .env
     environment:
       - DJANGO_ENV=development
+  scheduler:
+    build: .
+    command: >
+      sh -c "until python manage.py migrate --check; do sleep 10; done;
+      exec python manage.py run_content_agent"
+    volumes:
+      - .:/app
+    env_file:
+      - .env
+    environment:
+      - DJANGO_ENV=development
+    depends_on:
+      - web
+    restart: unless-stopped
